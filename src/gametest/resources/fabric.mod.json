@@ -13,6 +13,7 @@
       "fr.guimex.redstoneengineering.builder.BuilderGameTest"
     ],
     "fabric-client-gametest": [
+      "fr.guimex.redstoneengineering.client.instruments.RecessedProbeJourney",
       "fr.guimex.redstoneengineering.gametest.CapacityJourney",
       "fr.guimex.redstoneengineering.gametest.OutputSelectionJourney",
       "fr.guimex.redstoneengineering.gametest.RomBusFixJourney",

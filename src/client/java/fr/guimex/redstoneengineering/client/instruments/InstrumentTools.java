@@ -566,8 +566,9 @@ public final class InstrumentTools {
         }
         Frame f = frames.getLast();
         var t = SignalTrace.analyze(frames,selected);
-        if (t.length() == 0) return tr("? Mesure interrompue. Vérifie la zone et la sonde.",
-                "? Reading interrupted. Check the area and probe.");
+        if (t.length() == 0 || f.level(selected)<0)
+            return tr("? Mesure indisponible. Rapproche-toi et dégage la vue sur la sonde.",
+                    "? No reading. Move closer and clear the view of the probe.");
         int v = f.level(selected);
         var cycles=SignalTrace.cycles(frames,selected);
         String period=cycles.irregular()?tr(" · irrégulier "," · irregular ")+cycles.min()+"–"+cycles.max()+" GT":"";

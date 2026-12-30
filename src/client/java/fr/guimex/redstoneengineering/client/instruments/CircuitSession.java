@@ -351,6 +351,10 @@ final class CircuitSession {
     }
 
     boolean visible(ServerLevel level, @NonNull BlockPos pos) {
+        return visible(level,pos,null);
+    }
+
+    boolean visible(ServerLevel level, @NonNull BlockPos pos, @Nullable Direction face) {
         if (range.follows(pos) || Permissions.allowed(Right.HIDDEN)) return true;
         var player = server.getPlayerList().getPlayer(owner);
         if (player == null) return false;
@@ -365,7 +369,18 @@ final class CircuitSession {
         fr.guimex.redstoneengineering.builder.WorldActivity.ray();
         var hit = ray.clip(new ClipContext(eye,center,ClipContext.Block.COLLIDER,
                 ClipContext.Fluid.NONE,CollisionContext.empty()));
-        return !ray.missing && (hit.getType() == HitResult.Type.MISS || hit.getBlockPos().equals(pos));
+        if (ray.missing) return false;
+        if (hit.getType() == HitResult.Type.MISS || hit.getBlockPos().equals(pos)) return true;
+        if (face == null) return false;
+
+        // Le bloc voisin peut masquer le centre sans cacher la face visée.
+        // Terminer juste à l'intérieur pour que le serveur vérifie le premier impact.
+        var end = center.relative(face, 0.5 - 1.0e-4);
+        fr.guimex.redstoneengineering.builder.WorldActivity.ray();
+        var surface = ray.clip(new ClipContext(eye,end,ClipContext.Block.COLLIDER,
+                ClipContext.Fluid.NONE,CollisionContext.empty()));
+        return !ray.missing && surface.getType() == HitResult.Type.BLOCK
+                && surface.getBlockPos().equals(pos) && surface.getDirection() == face;
     }
 
     private Reading read(ServerLevel level, Pin pin) {
@@ -378,7 +393,7 @@ final class CircuitSession {
                 if (level.getChunkSource().getChunkNow(x, z) == null) return GAP;
             }
         }
-        if (!level.shouldTickBlocksAt(ChunkPos.pack(pos)) || !visible(level,pos)) return GAP;
+        if (!level.shouldTickBlocksAt(ChunkPos.pack(pos)) || !visible(level,pos,pin.face())) return GAP;
         var state = level.getBlockState(pos);
         if (state.isAir()) return AIR;
         boolean diode = state.getBlock() instanceof DiodeBlock;
