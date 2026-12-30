@@ -83,13 +83,18 @@ public final class SingleRomWriteGameTest implements FabricClientGameTest {
                 server.runCommand("setblock 0 91 0 redstone_wire[north=side,south=side]");
                 game.waitTicks(8);
                 var origin=new BlockPos(1,91,0);
-                var mirrored=new RomGrid(origin,origin.above(2),origin.south(2),1,1024,false,false,
-                        new MirrorLayout(Direction.WEST,16,8,true));
+                var mirrored=new RomGrid(origin,origin.above(2),origin.south(2),1,1024,true,false,
+                        new MirrorLayout(Direction.WEST,16,1,true));
                 var one=Blocks.REPEATER.defaultBlockState().setValue(RepeaterBlock.FACING,Direction.EAST)
                         .setValue(RepeaterBlock.DELAY,3);
                 var pair=new RomMemory("Miroir",mirrored,ONE,ZERO,one,Blocks.STONE.defaultBlockState());
                 var west=List.<BlockPos>of(new BlockPos(-1,91,0));
-                fixture.program(pair,Assembler.assemble("1\nSET 1","SET"),512,west,west,
+                var set=Assembler.assemble("1\nSET 1","SET");
+                // Isoler les sélecteurs du terrain généré sous la plateforme.
+                server.runCommand("fill -2 66 -4 2 86 1 air");
+                fixture.rejectMissingDecoder(pair,set);
+                fixture.buildDecoder();
+                fixture.program(pair,set,512,west,west,
                         one.setValue(RepeaterBlock.FACING,Direction.WEST));
                 fixture.torches();
             } finally {
@@ -119,6 +124,36 @@ public final class SingleRomWriteGameTest implements FabricClientGameTest {
     }
 
     private record Fixture(ClientGameTestContext game,TestServerContext server,RomAccess access,RomWriter writer) {
+        void rejectMissingDecoder(RomMemory pair,Assembler.Image image) {
+            var before=Objects.requireNonNull(server.computeOnServer(s->snapshot(s.overworld())));
+            server.runOnServer(_->writer.prepareAt(pair,image,512,()->true));
+            var stopped=await(Phase.STOPPED);
+            require("origin".equals(stopped.issue()) && stopped.done()==0 && stopped.changes()==0
+                    && stopped.token()==0 && stopped.rows().isEmpty(),"décodeur absent "+stopped);
+            server.runOnServer(s->require(writer.mutations().isEmpty() && snapshot(s.overworld()).equals(before),
+                    "mutation malgré le décodeur absent"));
+        }
+
+        void buildDecoder() {
+            // Une banque sur 16 (code 0000), ligne 0 sur les deux faces (000000 et 100000).
+            // Le sixième sélecteur inverse la face ouest, soit l'adresse 16 × 32 = 512.
+            for (int y=67;y<=73;y+=2) {
+                server.runCommand("setblock 0 "+(y-1)+" -3 stone");
+                server.runCommand("setblock 0 "+y+" -3 repeater[facing=north]");
+            }
+            for (int y=75;y<=85;y+=2) {
+                server.runCommand("setblock 1 "+(y-1)+" 0 stone");
+                server.runCommand("setblock 1 "+y+" 0 repeater[facing=west]");
+                if (y<85) {
+                    server.runCommand("setblock -1 "+(y-1)+" 0 stone");
+                    server.runCommand("setblock -1 "+y+" 0 repeater[facing=east]");
+                }
+            }
+            server.runCommand("setblock 0 85 0 stone");
+            server.runCommand("setblock -1 85 0 redstone_wall_torch[facing=west]");
+            game.waitTicks(8);
+        }
+
         void torches() {
             server.runCommand("fill -4 91 -4 4 93 2 air");
             server.runCommand("setblock 2 91 2 redstone_torch");
