@@ -1,0 +1,423 @@
+package fr.guimex.redstoneengineering.client.builder;
+
+import org.jspecify.annotations.NonNull;
+import java.util.Objects;
+import fr.guimex.redstoneengineering.builder.BusPlanner;
+import fr.guimex.redstoneengineering.builder.BusPlanner.*;
+import fr.guimex.redstoneengineering.client.workbench.Panel;
+import fr.guimex.redstoneengineering.core.Permissions;
+import net.minecraft.client.Minecraft;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.item.DyeColor;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.DiodeBlock;
+
+import java.util.HashMap;
+import java.util.ArrayList;
+import java.util.List;
+import static fr.guimex.redstoneengineering.client.workbench.Panel.tr;
+
+/** Réglages du monde courant. Le serveur reçoit une copie immuable à chaque calcul. */
+final class BusSettings {
+    private @NonNull Layout start=Layout.RIGHT,end=Layout.RIGHT;
+    private @NonNull Mode mode=Mode.AUTO;
+    private static final int LIMIT=BusPlanner.MAX_BITS;
+    private int width=2,pitch=2,columns=4,bit=-1;
+    private boolean sync=true,stairs=true,supports=true,advanced;
+    private boolean pickingBit;
+    private final HashMap<Integer,BlockPos> pinsA=new HashMap<>(),pinsB=new HashMap<>();
+    private boolean reverse;
+    private int port;
+    void resetPorts() { pinsA.clear(); pinsB.clear(); reverse=false; port=0; }
+    fr.guimex.redstoneengineering.builder.BuilderServer.Pins pins() {
+        return new fr.guimex.redstoneengineering.builder.BuilderServer.Pins(pinsA,pinsB,reverse);
+    }
+    private void pin(Panel p,HashMap<Integer,BlockPos> pins) {
+        var pos=aim();
+        if (pos==null) { p.message(tr("Vise un fil ou un support.","Aim at a wire or support.")); return; }
+        pins.put(port,pos);
+        BuilderTools.refresh(p);
+    }
+    void auto() {
+        start=end=Layout.RIGHT;
+        mode=Mode.AUTO;
+        pitch=2;
+        sync=stairs=supports=true;
+        resetPorts();
+        branch=null;
+        replace=null;
+        BuilderTools.automaticPath();
+    }
+    private int firstBit;
+    private Finish base=new Finish(Material.WOOL,DyeColor.BLUE), replace;
+    private final HashMap<Integer,Finish> overrides=new HashMap<>();
+    private BlockPos branch;
+    private final ArrayList<BlockPos> outlets=new ArrayList<>();
+    private boolean alternating,showOutputs;
+    private String custom;
+
+    private List<Integer> sizes() {
+        if (custom==null) return List.of();
+        var values=new ArrayList<Integer>();
+        for (String part:custom.split("[+,]",-1)) values.add(number(part.strip()));
+        return values;
+    }
+
+    private void customize(Panel p) {
+        if (custom==null) {
+            var auto=snapshot(0,false);
+            var initial=new java.util.StringJoiner(" + ");
+            for (int i=0;i<=outlets.size();i++) initial.add(Integer.toString(auto.count(i)));
+            custom=initial.toString();
+            alternating=false;
+        } else custom=null;
+        BuilderTools.refresh(p);
+    }
+
+    String splitError(Config cfg) {
+        int n=cfg.outlets().size()+1;
+        if (cfg.sizes().size()!=n) return tr("Nombre de fils par sortie · ","Lines per output · ")+n;
+        if (cfg.sizes().contains(0)) return tr("Utilise des nombres positifs séparés par +.","Use positive numbers separated by +.");
+        int total=cfg.sizes().stream().mapToInt(size->size).sum();
+        return total+" / "+cfg.width()+tr(" bits · ajuste le total."," bits · adjust the total.");
+    }
+
+    Config snapshot(int bits,boolean audit) {
+        return new Config(bits==0?width:bits,LIMIT,start,end,pitch,columns,mode,sync,stairs,supports,
+                base,overrides,branch,replace,audit,bits==1?List.of():outlets,alternating,bits==1?List.of():sizes());
+    }
+    void width(int bits) { if (width!=bits) resetPorts(); width=bits; bit=-1; firstBit=0; pickingBit=false; }
+    void resetBranch() { pickingOutputs=false;branch=null;replace=null;outlets.clear();custom=null;showOutputs=alternating=false; }
+
+    boolean pickingOutputs;
+
+    private String outputError(BlockPos a,BlockPos b) {
+        if (a==null || b==null) return tr("Fixe A puis B dans Zone.","Set A and B in Area.");
+        if (branch!=null) return tr("Retire la copie C dans les réglages avancés.","Remove copy C in advanced settings.");
+        if (outlets.size()+1>=width) return tr("Augmente la largeur du bus.","Increase the bus width.");
+        return "";
+    }
+
+    String addOutput(BlockPos a,BlockPos b) {
+        var error=outputError(a,b);
+        if (!error.isEmpty()) return error;
+        var pos=aim();
+        if (pos==null) return tr("Vise un fil ou un support.","Aim at a wire or support.");
+        if (Objects.equals(pos,a) || Objects.equals(pos,b) || outlets.contains(pos))
+            return tr("Point déjà choisi.","Point already selected.");
+        var client=Minecraft.getInstance();
+        var level=client.level;
+        if (level==null || !level.getChunkSource().hasChunk(pos.getX()>>4,pos.getZ()>>4))
+            return tr("Rapproche-toi de la sortie.","Move closer to the output.");
+        if (DiodeBlock.isDiode(level.getBlockState(pos)))
+            return tr("Vise le support avant le relais.","Aim at the support before the repeater.");
+        resetPorts();
+        outlets.add(pos.immutable());
+        custom=null;
+        BuilderTools.clear();
+        return tr("Sortie ","Output ")+(outlets.size()+1)+" · "+pos.toShortString();
+    }
+
+    private void outputs(Panel p,BlockPos a,BlockPos b) {
+        p.text(tr("B est la première sortie. Multiclé en main, clic droit pour ajouter, clic gauche pour terminer.",
+                "B is the first output. Hold the wrench. Right-click to add, left-click to finish."));
+        p.button(tr("Pointer en jeu","Pick in world"),()->{
+            var client=Minecraft.getInstance();
+            var error=outputError(a,b);
+            if (!error.isEmpty()) { p.message(error);return; }
+            if (!Wrench.equipped(client) || !Permissions.allowed(Permissions.Right.MEASURE)) {
+                p.message(tr("Prends la Multiclé et active les mesures.","Hold the wrench and enable measurements."));return;
+            }
+            BuilderTools.clear();
+            client.gui.setScreen(null);
+            pickingOutputs=true;
+            DiodeControls.notice(tr("Droit · ajouter   Gauche · terminer","Right · add   Left · finish"));
+        });
+        p.pair(tr("Ajouter une sortie","Add output"),()->{
+            var message=addOutput(a,b);
+            p.refresh();
+            p.message(message);
+        },tr("Retirer la dernière sortie","Remove last output"),()->{
+            if (!outlets.isEmpty()) { outlets.removeLast();custom=null; }
+            BuilderTools.refresh(p);
+        });
+        var preview=new Object() { Config cfg=snapshot(0,false); };
+        if (!outlets.isEmpty()) {
+            p.button(custom==null?tr("Choisir les tailles","Set output sizes"):tr("Répartir automatiquement","Split automatically"),
+                    ()->customize(p));
+        }
+        if (custom==null) {
+            p.button(alternating?tr("Répartition · alternée","Split · alternating"):tr("Répartition · par groupes","Split · groups"),
+                    ()->{alternating=!alternating;BuilderTools.refresh(p);});
+        } else {
+            p.field(tr("Bits par sortie · total ","Bits per output · total ")+width,custom,1536,
+                    value->{custom=value;preview.cfg=snapshot(0,false);BuilderTools.clear();p.message("");});
+            p.live(()->{
+                var current=preview.cfg;
+                return current.validSizes()?tr("Total correct · ","Total OK · ")+width+" bits":splitError(current);
+            });
+        }
+        if (b==null) return;
+        var cfg=snapshot(0,false);
+        int n=outlets.size()+1;
+        if (width<n) {p.text(tr("Prévois un bit par sortie.","Allow one bit per output."));return;}
+        for (int group=0;group<n;group++) {
+            int index=group;
+            String name=group==0?"B":""+(group+1);
+            String pos=(group==0?b:outlets.get(group-1)).toShortString();
+            if (custom==null) p.text(name+" · "+range(cfg,index)+" → "+pos);
+            else p.live(()->{
+                var current=preview.cfg;
+                return name+" · "+(current.validSizes()?range(current,index):"…")+" → "+pos;
+            });
+        }
+    }
+
+    private static String range(Config cfg,int group) {
+        int step=cfg.alternating()?cfg.outlets().size()+1:1;
+        int first=cfg.first(group),last=first+step*(cfg.count(group)-1);
+        return first==last?"Bit "+first:"Bits "+first+"–"+last+(step==1?"":tr(" · pas "," · step ")+step);
+    }
+
+    private static String axis(Layout l) {
+        return switch(l) {
+            case RIGHT -> tr("Horizontal","Horizontal");
+            case UP -> tr("Vertical +Y","Vertical +Y");
+            case DOWN -> tr("Vertical −Y","Vertical −Y");
+            case EAST -> "+X";
+            case WEST -> "−X";
+            case SOUTH -> "+Z";
+            case NORTH -> "−Z";
+            case MATRIX -> tr("Matrice","Matrix");
+        };
+    }
+
+    private static <T extends Enum<T>> @NonNull T next(@NonNull T value) {
+        var all=value.getDeclaringClass().getEnumConstants();
+        return Objects.requireNonNull(all[(value.ordinal()+1)%all.length]);
+    }
+
+    private BlockPos aim() {
+        var target=BuilderTools.target();
+        var level=Minecraft.getInstance().level;
+        if (target==null || level==null || !Permissions.allowed(Permissions.Right.MEASURE)) return null;
+        var state=level.getBlockState(target);
+        return DiodeBlock.isDiode(state)||state.is(Blocks.REDSTONE_WIRE)?target:target.above();
+    }
+
+    private void infer(Panel p,BlockPos origin,boolean first,boolean automatic) {
+        if (origin==null || !Permissions.allowed(Permissions.Right.MEASURE)) {
+            p.message(tr("Marque le premier fil (bit 0) et active les mesures.","Mark the first line (bit 0) and enable measurements."));return;
+        }
+        var level=Minecraft.getInstance().level;
+        if (level==null) return;
+        var last=automatic?null:aim();
+        Direction chosen=null;
+        int count=1;
+        for(var direction:Direction.values()) {
+            int n=1;
+            for(int i=1;i<LIMIT;i++) {
+                var cell=origin.relative(direction,i*pitch);
+                if (!automatic) {
+                    if (Objects.equals(cell,last)) { n=i+1;break; }
+                    continue;
+                }
+                if (!level.getChunkSource().hasChunk(cell.getX()>>4,cell.getZ()>>4)) break;
+                var state=level.getBlockState(cell);
+                if (!state.is(Blocks.REDSTONE_WIRE) && !DiodeBlock.isDiode(state)
+                        && !(state.isAir() && !level.getBlockState(cell.below()).isAir()
+                        && level.getBlockState(cell.below().relative(direction.getOpposite())).isAir())) break;
+                n++;
+            }
+            if (n>count) { count=n;chosen=direction; }
+            else if (n==count && n>1) chosen=null;
+        }
+        if (chosen==null) {
+            p.message(tr("Plusieurs choix possibles. Vise le dernier fil et vérifie l’écart.","Several matches. Aim at the last line and check the spacing."));return;
+        }
+        if(first) start=Layout.valueOf(chosen.name()); else end=Layout.valueOf(chosen.name());
+        width(count);
+        BuilderTools.refresh(p);
+        p.message(count+tr(" bits proposés. Vérifie A et B."," suggested bits. Check A and B."));
+    }
+
+    private void finish(Panel p,Finish choice) {
+        if (bit<0) { base=choice; overrides.clear(); }
+        else overrides.put(bit,choice);
+        BuilderTools.refresh(p);
+    }
+
+    private void palette(Panel p,Finish style) {
+        p.pair(tr("Tout le bus","Whole bus"),()->{bit=-1;pickingBit=false;p.refresh();},
+                bit<0?tr("Choisir un bit","Choose bit"):"Bit "+bit,()->{pickingBit=!pickingBit;p.refresh();});
+        if (pickingBit) {
+            var bits=new ArrayList<Panel.Choice>();
+            for (int i=firstBit;i<Math.min(width,firstBit+8);i++) {
+                int n=i;
+                bits.add(new Panel.Choice(""+i,ItemStack.EMPTY,i==bit,()->{bit=n;pickingBit=false;p.refresh();}));
+            }
+            if (!bits.isEmpty()) p.choices(bits,Math.min(8,width),false);
+            if (width>8) p.pair("− 8",()->{firstBit=Math.max(0,firstBit-8);p.refresh();},
+                    "+ 8",()->{if(firstBit+8<width)firstBit+=8;p.refresh();});
+        }
+        p.heading((bit<0?tr("Bus","Bus"):"Bit "+bit)+" · "+BuilderTools.dyeName(style.color()));
+        var materials=new ArrayList<Panel.Choice>();
+        for (var material:Material.values()) {
+            String name=switch(material) {
+                case WOOL -> tr("Laine","Wool");
+                case GLASS -> tr("Verre","Glass");
+                case CONCRETE -> tr("Béton","Concrete");
+            };
+            materials.add(new Panel.Choice(name,ItemStack.EMPTY,style.material()==material,
+                    ()->finish(p,new Finish(material,style.color()))));
+        }
+        p.choices(materials,3,false);
+        var colors=new ArrayList<Panel.Choice>();
+        for (var color:DyeColor.values()) {
+            var block=switch(style.material()) {
+                case WOOL -> Blocks.WOOL.pick(color);
+                case GLASS -> Blocks.STAINED_GLASS.pick(color);
+                case CONCRETE -> Blocks.CONCRETE.pick(color);
+            };
+            colors.add(new Panel.Choice(Objects.requireNonNull(BuilderTools.dyeName(color)),new ItemStack(Objects.requireNonNull(block)),style.color()==color,
+                    ()->finish(p,new Finish(style.material(),color))));
+        }
+        p.choices(colors,8,true);
+        if (bit<0 && !overrides.isEmpty()) p.text(tr("Ce choix remplace les réglages de chaque fil.",
+                "This replaces the settings for every line."));
+    }
+
+    private void suggestWidth(Panel panel,BlockPos a,BlockPos b) {
+        var level=Minecraft.getInstance().level;
+        if (level==null || !Permissions.allowed(Permissions.Right.MEASURE)) return;
+        java.util.function.Function<BlockPos,net.minecraft.world.level.block.state.BlockState> read=pos->
+                level.getChunkSource().hasChunk(pos.getX()>>4,pos.getZ()>>4)?level.getBlockState(pos):null;
+        int left=fr.guimex.redstoneengineering.builder.BusRows.suggestWidth(a,LIMIT,read);
+        int right=fr.guimex.redstoneengineering.builder.BusRows.suggestWidth(b,LIMIT,read);
+        if (left==0 && right==0 || left>0 && right>0 && left!=right) {
+            panel.message(tr("Largeur incertaine. Choisis le nombre de bits.","Width unclear. Choose the bit count."));
+            return;
+        }
+        width(Math.max(left,right));
+        BuilderTools.refresh(panel);
+        panel.message(width+tr(" bits détectés. Vérifie les extrémités."," bits detected. Check the endpoints."));
+    }
+
+    String capacity(BlockPos a,BlockPos b) {
+        String cap=tr("Limite · 32 fils et 8 192 cases","Limit · 32 lines and 8,192 cells");
+        if (a==null || b==null || branch!=null || !outlets.isEmpty()) return cap;
+        int n=BusPlanner.parallelWidth(a,b);
+        if (n==LIMIT) return cap;
+        return cap+tr(" · En parallèle ≈ "," · Parallel estimate ≈ ")+n+" bits"
+                +(width>n?tr(". Réduis la largeur ou découpe le trajet.",". Use fewer bits or split the route."):"");
+    }
+
+    void show(Panel p,BlockPos a,BlockPos b,BlockPos via) {
+        p.heading(tr("Bus 3D · A vers B","3D bus · A to B"));
+        p.live(()->capacity(a,b));
+        p.primary(tr("Tracer le bus","Plan bus"),()->BuilderTools.planBus(p,0,false));
+        p.pair(tr("Empiler les bits","Stack bits"),()->{
+            resetPorts(); start=end=Layout.UP;pitch=2;stairs=true;mode=Mode.AUTO;BuilderTools.refresh(p);
+        },tr("Sorties · ","Outputs · ")+(1+outlets.size()),()->{showOutputs=!showOutputs;p.refresh();});
+        if(showOutputs) outputs(p,a,b);
+        p.button(tr("Bus vertical · 8 bits gris","Vertical bus · 8 gray bits"),()->{
+            resetPorts();
+            width(8);
+            start=end=Layout.UP;
+            pitch=2;
+            sync=true;
+            mode=Mode.AUTO;
+            supports=true;
+            stairs=true;
+            resetBranch();
+            finish(p,new Finish(Material.WOOL,DyeColor.LIGHT_GRAY));
+        });
+        p.pair(tr("Largeur · ","Width · ")+width+" bits",()->{width(width>=LIMIT?1:width+1);BuilderTools.refresh(p);},
+                tr("Analyser","Analyze"),()->BuilderTools.planBus(p,0,true));
+        p.pair("Auto",()->{
+            auto();
+            BuilderTools.refresh(p);
+        },advanced?tr("Vue simple","Simple view"):tr("Réglages avancés","Advanced settings"),()->{advanced=!advanced;p.refresh();});
+        boolean auto=pitch==2 && start==Layout.RIGHT && end==Layout.RIGHT && mode==Mode.AUTO && branch==null && replace==null && outlets.isEmpty();
+        p.text(via!=null?tr("Passage · ","Waypoint · ")+via.toShortString():auto?tr("Le mod choisit le sens et l’écart. Vérifie les raccords.","Direction and spacing are automatic. Check each connection."):
+                "A · "+axis(start)+"   B · "+axis(end)+tr(" · pas "," · pitch ")+pitch);
+        if (auto && a!=null && b!=null && via==null) p.button(tr("Détecter la largeur","Detect width"),()->suggestWidth(p,a,b));
+        var style=overrides.getOrDefault(bit,base);
+        p.pair("A · "+axis(start),()->{start=next(start);BuilderTools.refresh(p);},
+                "B · "+axis(end),()->{end=next(end);BuilderTools.refresh(p);});
+        if (advanced) {
+            if (width>1 && outlets.isEmpty() && branch==null && via==null) {
+                p.toggle(tr("Inverser l’ordre en B","Reverse order at B"),reverse,()->{ reverse=!reverse; BuilderTools.refresh(p); });
+                p.pair(tr("Port · ","Port · ")+port,()->{ port=(port+1)%width; p.refresh(); },
+                        tr("Réinitialiser les extrémités","Reset endpoints"),()->{resetPorts(); BuilderTools.refresh(p);});
+                p.pair(tr("Désigner A","Pick A")+" "+port,()->pin(p,pinsA),
+                        tr("Désigner B","Pick B")+" "+port,()->pin(p,pinsB));
+                if (!pinsA.isEmpty() || !pinsB.isEmpty()) {
+                    p.text(tr("Axes manuels pour les autres bits.","Other bits use the selected axes."));
+                    if (pinsA.containsKey(port)) p.text("A · "+pinsA.get(port).toShortString());
+                    if (pinsB.containsKey(port)) p.text("B · "+pinsB.get(port).toShortString());
+                }
+            }
+            if (a!=null && b!=null && start==end) {
+                var other=fr.guimex.redstoneengineering.builder.BusPlanner.oppositeSide(a,b);
+                if (start==Layout.RIGHT || start==other)
+                    p.button(tr("Changer de côté","Swap sides")+" · "+(start==Layout.RIGHT?axis(other):axis(Layout.RIGHT)),
+                            ()->{start=end=start==Layout.RIGHT?other:Layout.RIGHT;
+                                if(mode==Mode.AUTO) mode=Mode.FIXED;
+                                BuilderTools.refresh(p);});
+            }
+            p.toggle(tr("Aligner les délais","Match delays"),sync,()->{sync=!sync;if (!sync && mode==Mode.SYNC) mode=Mode.AUTO;BuilderTools.refresh(p);});
+            p.button(tr("Mode · ","Mode · ")+switch(mode) {
+                case AUTO -> "Auto";
+                case FIXED -> tr("Côté imposé","Fixed side");
+                case FAST -> tr("Rapide","Fast");
+                case ECONOMY -> tr("Économe","Economy");
+                case COMPACT -> "Compact";
+                case MANUAL -> tr("Passage imposé","Manual waypoint");
+                case SYNC -> "Sync";
+            },()->{mode=next(mode);if(mode==Mode.SYNC)sync=true;BuilderTools.refresh(p);});
+        }
+        palette(p,style);
+        p.button(tr("Copier le bloc visé","Pick targeted block"),()->{
+            var client=Minecraft.getInstance();
+            var pos=BuilderTools.target();
+            var level=client.level;
+            if (pos!=null && level!=null && Permissions.allowed(Permissions.Right.MEASURE)) {
+                var state=level.getBlockState(pos);
+                for (var color:DyeColor.values()) {
+                    Material material=state.is(Blocks.WOOL.pick(color))?Material.WOOL:
+                            state.is(Blocks.CONCRETE.pick(color))?Material.CONCRETE:
+                            state.is(Blocks.STAINED_GLASS.pick(color))?Material.GLASS:null;
+                    if (material!=null) { finish(p,new Finish(material,color));return; }
+                }
+            }
+            p.message(tr("Vise de la laine, du béton ou du verre coloré.","Aim at wool, concrete or stained glass."));
+        });
+        if (replace!=null) p.text(tr("Remplacement ciblé · ","Replace only · ")+replace.material()+" "+BuilderTools.dyeName(replace.color()));
+        if (!advanced) {
+            p.text(tr("Dans Zone, vise les supports du premier fil (bit 0). Marque A puis B. Les nouveaux supports reprennent la couleur du bus.",
+                    "In Area, aim at the supports for line 0. Set A, then B. New supports match the bus color."));
+            return;
+        }
+        p.field(tr("Fils du bus (1–32 bits)","Bus lines (1–32 bits)"),""+width,3,s->{width(number(s));BuilderTools.clear();});
+        p.pair(tr("Pas · ","Pitch · ")+pitch,()->{pitch=pitch%16+1;if(pitch<2)pitch=2;BuilderTools.refresh(p);},
+                tr("Colonnes · ","Columns · ")+columns,()->{columns=columns%Math.max(1,width)+1;BuilderTools.refresh(p);});
+        p.pair(tr("Détecter A","Detect A"),()->infer(p,a,true,true),tr("Détecter B","Detect B"),()->infer(p,b,false,true));
+        p.pair(tr("Dernier A","Last A"),()->infer(p,a,true,false),tr("Dernier B","Last B"),()->infer(p,b,false,false));
+        p.text(tr("Vise le dernier support ou détecte la rangée. Le pas est l’écart entre deux fils, en blocs.",
+                "Aim at the last support or detect the row. Spacing is the distance between lines in blocks."));
+        p.toggle(tr("Autoriser les marches","Allow stairs"),stairs,()->{stairs=!stairs;BuilderTools.refresh(p);});
+        p.toggle(tr("Créer les supports","Build supports"),supports,()->{supports=!supports;BuilderTools.refresh(p);});
+        p.button(replace==null?tr("Remplacer ce matériau…","Replace this material…"):
+                tr("Garder les supports","Keep supports"),()->{replace=replace==null?style:null;BuilderTools.refresh(p);});
+        p.pair(tr("Sortie C visée","Aim at C"),()->{
+                    if(!outlets.isEmpty()){p.message(tr("Retire les sorties supplémentaires.","Remove extra outputs."));return;}
+                    branch=aim();BuilderTools.refresh(p);},
+                tr("Retirer C","Clear C"),()->{branch=null;BuilderTools.refresh(p);});
+        if (branch!=null) p.text("A → B + C · "+branch.toShortString());
+    }
+
+    private static int number(String value) { return value.matches("[0-9]{1,3}")?Integer.parseInt(value):0; }
+}

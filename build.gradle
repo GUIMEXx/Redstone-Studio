@@ -1,0 +1,161 @@
+import groovy.json.JsonSlurper
+
+plugins {
+    id 'net.fabricmc.fabric-loom' version "${loom_version}"
+}
+
+def modMetadata = layout.projectDirectory.file('src/main/resources/fabric.mod.json')
+version = new JsonSlurper().parseText(providers.fileContents(modMetadata).asText.get()).version
+
+loom {
+    splitEnvironmentSourceSets()
+
+    mods {
+        redstoneengineering {
+            sourceSet sourceSets.main
+            sourceSet sourceSets.client
+        }
+    }
+}
+
+def gameTestModId = 'redstoneengineering-gametest'
+fabricApi {
+    configureTests {
+        createSourceSet = true
+        modId = gameTestModId
+        enableClientGameTests = true
+        eula = false
+    }
+}
+
+sourceSets.test.java.srcDir 'src/testFixtures/java'
+sourceSets.gametest.java.srcDir 'src/testFixtures/java'
+
+loom.runs.named('gameTest') {
+    property 'fabric-api.gametest.filter', "${gameTestModId}:*"
+    property 'fabric-api.gametest.report-file', 'reports/results.xml'
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${minecraft_version}"
+    implementation "net.fabricmc:fabric-loader:${loader_version}"
+    implementation "net.fabricmc.fabric-api:fabric-api:${fabric_api_version}"
+
+    testImplementation platform('org.junit:junit-bom:6.1.2')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+    testImplementation sourceSets.client.output
+}
+
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(25)
+    withSourcesJar()
+}
+
+// Les archives distribuables emportent les mentions indépendamment du dépôt.
+tasks.withType(Jar).configureEach {
+    from('LICENSE', 'NOTICE.txt')
+}
+
+tasks.named('sourcesJar', Jar) {
+    includeEmptyDirs = false
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.release = 25
+    options.encoding = 'UTF-8'
+}
+
+tasks.named('test', Test) {
+    useJUnitPlatform()
+    reports {
+        html.required = true
+        junitXml.required = true
+    }
+}
+
+// Contrôle local du livrable, sans lancement de Minecraft ni envoi à une plateforme.
+def releaseJar = tasks.named('jar', Jar).flatMap { it.archiveFile }
+tasks.register('verifyDistribution') {
+    group = 'verification'
+    description = 'Vérifie le JAR, la licence, les points d’entrée et les ressources de Redstone Studio.'
+    dependsOn tasks.named('jar')
+    inputs.file(releaseJar)
+    def expectedVersion = project.version.toString()
+    def licenseFile = layout.projectDirectory.file('LICENSE').asFile
+    def noticeFile = layout.projectDirectory.file('NOTICE.txt').asFile
+    inputs.files(licenseFile, noticeFile)
+    doLast {
+        def artifact = releaseJar.get().asFile
+        new java.util.zip.ZipFile(artifact).withCloseable { zip ->
+            def names = zip.entries().toList().findAll { !it.directory }.collect { it.name }
+            def require = { condition, message ->
+                if (!condition) throw new GradleException(message)
+            }
+            def readEntry = { String name ->
+                require(names.contains(name), "Entrée manquante dans le JAR : $name")
+                zip.getInputStream(zip.getEntry(name)).withCloseable { it.bytes }
+            }
+            def metadata = new JsonSlurper().parse(readEntry('fabric.mod.json'), 'UTF-8')
+            require(metadata.version == expectedVersion && metadata.id == 'redstoneengineering', 'Identité Fabric incohérente')
+            require(metadata.license == 'LicenseRef-Redstone-Studio-ARR-1.0' && metadata.authors.contains('GUIMEX'), 'Licence ou attribution incorrecte')
+            require(new String(readEntry('NOTICE.txt'), 'UTF-8').contains("SPDX-License-Identifier: ${metadata.license}"), 'Identifiant de licence incohérent dans NOTICE.txt')
+            require(new String(readEntry('LICENSE'), 'UTF-8').contains('All Rights Reserved'), 'Conditions de distribution absentes')
+            require(Arrays.equals(readEntry('LICENSE'), licenseFile.bytes), 'Licence différente du dépôt')
+            require(Arrays.equals(readEntry('NOTICE.txt'), noticeFile.bytes), 'Mentions différentes du dépôt')
+            require(readEntry(metadata.icon).length > 0, 'Icône manquante')
+            ['minecraft','java','fabricloader','fabric-api'].each { id ->
+                require(metadata.depends[id], "Dépendance absente : $id")
+            }
+            ['main','client'].each { side ->
+                require(metadata.entrypoints[side], "Point d’entrée absent : $side")
+                metadata.entrypoints[side].each { entry -> readEntry(entry.replace('.', '/') + '.class') }
+            }
+            metadata.mixins.each { mixin -> readEntry(mixin instanceof String ? mixin : mixin.config) }
+            require(names.size() == names.toSet().size(), 'Entrées dupliquées')
+            def unexpected = names.findAll { name ->
+                !(name in ['META-INF/MANIFEST.MF','LICENSE','NOTICE.txt','fabric.mod.json',
+                     'redstoneengineering.mixins.json','redstoneengineering.client.mixins.json']
+                    || name.startsWith('fr/guimex/redstoneengineering/') && name.endsWith('.class')
+                    || name.startsWith('assets/redstoneengineering/') && (name.endsWith('.json') || name.endsWith('.png'))) ||
+                    name.contains('/gametest/') || name.contains('..') || name.endsWith('Journey.class')
+            }
+            require(unexpected.isEmpty(), "Contenu à vérifier avant diffusion : $unexpected")
+        }
+        def hash = java.security.MessageDigest.getInstance('SHA-256').digest(artifact.bytes).encodeHex()
+        logger.lifecycle("SHA-256 $hash  ${artifact.name}")
+    }
+}
+
+// Analyse statique uniquement. Les sources communes aux deux jeux de tests sont lues une fois.
+def eclipseCompiler = providers.gradleProperty('studioEcj').orElse(providers.provider {
+    def plugins = fileTree(new File(System.getProperty('user.home'), '.vscode/extensions')) {
+        include 'redhat.java-*/server/plugins/org.eclipse.jdt.core.compiler.batch_*.jar'
+    }
+    def jars = plugins.files.sort()
+    if (!jars) throw new GradleException('Indiquer le compilateur Eclipse Java 25 avec -PstudioEcj=chemin/ecj.jar')
+    jars.last().absolutePath
+})
+tasks.register('verifyJavaDiagnostics', JavaExec) {
+    group = 'verification'
+    description = 'Analyse Eclipse JSpecify de main, client, test et gametest sans démarrer le jeu.'
+    def paths = [sourceSets.main,sourceSets.client,sourceSets.test,sourceSets.gametest]
+    def sources = files(paths.collect { it.allJava })
+    def libs = files(paths.collect { it.compileClasspath }).filter { it.name.endsWith('.jar') }
+    def options = layout.buildDirectory.file('diagnostics/studio.args')
+    mainClass = 'org.eclipse.jdt.internal.compiler.batch.Main'
+    classpath = files(eclipseCompiler)
+    doFirst {
+        def f = options.get().asFile
+        f.parentFile.mkdirs()
+        f.setText((['-classpath','"' + libs.asPath + '"'] + sources.files.collect { '"' + it.absolutePath + '"' }).join('\n'), 'UTF-8')
+        args '-25','-encoding','UTF-8','-proc:none','-d','none','-failOnWarning',
+             '-warn:+null,nullAnnot(org.jspecify.annotations.Nullable|org.jspecify.annotations.NonNull|org.jspecify.annotations.NullMarked)', '@'+f.absolutePath
+    }
+}
+
+if (providers.gradleProperty('studioEcj').isPresent() ||
+        new File(System.getProperty('user.home'), '.vscode/extensions').listFiles()?.any { it.name.startsWith('redhat.java-') }) {
+    tasks.named('check') { dependsOn 'verifyJavaDiagnostics' }
+    tasks.named('verifyDistribution') { dependsOn 'verifyJavaDiagnostics' }
+}

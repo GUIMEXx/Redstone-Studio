@@ -1,0 +1,1023 @@
+package fr.guimex.redstoneengineering.builder;
+
+import org.jspecify.annotations.NonNull;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.item.DyeColor;
+
+import java.util.*;
+
+/** Coordonnées des fils, jamais celles des supports. Une marche avance aussi sur X ou Z. */
+public final class BusPlanner {
+    public static final int MAX_BITS=32, MAX_CELLS=8192;
+
+    // Une marche avance aussi sur X ou Z.
+    public static long minimumCells(BlockPos a,BlockPos b) {
+        long horizontal=Math.abs((long)a.getX()-b.getX())+Math.abs((long)a.getZ()-b.getZ());
+        return 1+Math.max(horizontal,Math.abs((long)a.getY()-b.getY()));
+    }
+
+    public static int parallelWidth(BlockPos a,BlockPos b) {
+        return (int)Math.min(MAX_BITS,MAX_CELLS/minimumCells(a,b));
+    }
+    public enum Layout { RIGHT, UP, DOWN, EAST, WEST, SOUTH, NORTH, MATRIX }
+    public enum Mode { AUTO, COMPACT, FAST, ECONOMY, SYNC, MANUAL, FIXED }
+    public enum Material { WOOL, CONCRETE, GLASS }
+    public record Finish(Material material,@NonNull DyeColor color) {}
+    public record Config(int width,int limit,Layout start,Layout end,int pitch,int columns,
+                         Mode mode,boolean sync,boolean stairs,boolean supports,Finish base,
+                         Map<Integer,Finish> overrides,BlockPos branch,Finish replace,boolean audit,
+                         List<BlockPos> outlets,boolean alternating,List<Integer> sizes) {
+        public Config(int width,int limit,Layout start,Layout end,int pitch,int columns,
+                      Mode mode,boolean sync,boolean stairs,boolean supports,Finish base,
+                      Map<Integer,Finish> overrides,BlockPos branch,Finish replace,boolean audit,
+                      List<BlockPos> outlets,boolean alternating) {
+            this(width,limit,start,end,pitch,columns,mode,sync,stairs,supports,base,overrides,branch,replace,audit,
+                    outlets,alternating,List.of());
+        }
+        public Config(int width,int limit,Layout start,Layout end,int pitch,int columns,
+                      Mode mode,boolean sync,boolean stairs,boolean supports,Finish base,
+                      Map<Integer,Finish> overrides,BlockPos branch,Finish replace,boolean audit) {
+            this(width,limit,start,end,pitch,columns,mode,sync,stairs,supports,base,overrides,branch,replace,audit,List.of(),false);
+        }
+        public Config {
+            outlets=outlets.stream().<BlockPos>map(p->Objects.requireNonNull(p).immutable()).toList();
+            sizes=List.copyOf(sizes);
+            overrides=Map.copyOf(overrides);
+            if (branch!=null) branch=branch.immutable();
+        }
+        public boolean split() { return !outlets.isEmpty(); }
+        public boolean validSizes() {
+            if (sizes.isEmpty()) return true;
+            if (alternating || !split() || sizes.size()!=outlets.size()+1 || sizes.size()>256) return false;
+            int total=0;
+            for (int size:sizes) {
+                if (size<1 || size>256) return false;
+                total+=size;
+            }
+            return total==width;
+        }
+        public int count(int group) {
+            if (!sizes.isEmpty()) return sizes.get(group);
+            int n=outlets.size()+1;
+            return width/n+(group<width%n?1:0);
+        }
+        public int first(int group) {
+            if (!sizes.isEmpty()) {
+                int offset=0;
+                for (int i=0;i<group;i++) offset+=sizes.get(i);
+                return offset;
+            }
+            int n=outlets.size()+1;
+            return alternating?group:group*(width/n)+Math.min(group,width%n);
+        }
+        BlockPos output(BlockPos b,int bit,Direction right) {
+            int n=outlets.size()+1;
+            int group=alternating?bit%n:0;
+            int slot=alternating?bit/n:bit;
+            while (!alternating && group+1<n && slot>=count(group)) {
+                slot-=count(group++);
+            }
+            return port(group==0?b:outlets.get(group-1),end,slot,this,right);
+        }
+        public Finish finish(int bit) { return overrides.getOrDefault(bit,base); }
+        public boolean valid() {
+            return validSizes() && outlets.size()<width && (!split() || branch==null && !audit) && width>=1 && width<=limit && width<=MAX_BITS && limit<=256 && pitch>=2 && pitch<=16 && columns>=1
+                    && columns<=256 && start!=null && end!=null && base!=null && mode!=null;
+        }
+    }
+
+    interface Space {
+        // -1 interdit, 0 support existant, 1 support à créer, 2 remplacement autorisé.
+        int cost(BlockPos pos,int bit);
+        boolean clear(BlockPos pos);
+        default int inputPower(BlockPos pos) { return 15; }
+        default boolean relayAllowed(BlockPos pos) { return true; }
+        default boolean glass(BlockPos pos) { return false; }
+        default int risks(BlockPos p,int bit) { return 0; }
+        default boolean previewCoupling() { return false; }
+    }
+    record Line(int bit,List<BlockPos> path,Map<Integer,Integer> delays) {
+        boolean needsGlass(int i) {
+            return i>=2 && path.get(i).equals(path.get(i-2).above(2));
+        }
+        int ticks() { return delays.values().stream().mapToInt(value->value).sum(); }
+        boolean straight(int i) {
+            var p=path.get(i);
+            var d=p.subtract(Objects.requireNonNull(path.get(i-1)));
+            return d.getY()==0 && d.equals(path.get(i+1).subtract(p));
+        }
+        boolean balance(int target,Space space) {
+            int remaining=target-ticks();
+            // Utiliser les crans libres avant d’ajouter une diode sur le trajet.
+            for (var entry:delays.entrySet()) {
+                if (remaining==0) break;
+                int extra=Math.min(remaining,4-entry.getValue());
+                entry.setValue(entry.getValue()+extra);
+                remaining-=extra;
+            }
+            for(int i=1;i<path.size()-1 && remaining>0;i++) {
+                if (delays.containsKey(i) || !straight(i) || !space.relayAllowed(path.get(i))) continue;
+                int extra=Math.min(remaining,4);
+                delays.put(i,extra);
+                remaining-=extra;
+            }
+            return remaining==0;
+        }
+    }
+    record Plan(List<Line> lines,int failed,String reason) {
+        boolean valid() { return failed<0; }
+    }
+
+    private final Config config;
+    private final Space space;
+    private final Set<BlockPos> occupied=new HashSet<>(), headroom=new HashSet<>();
+    private final Map<BlockPos,Integer> ports=new HashMap<>();
+    private final Map<BlockPos,Integer> lanes=new HashMap<>();
+    private final Set<BlockPos> access=new HashSet<>();
+    private final boolean zFirst,flat;
+    private int budget=65000, cells, priorityBit=-1;
+    private static final Direction[] X={Direction.EAST,Direction.WEST,Direction.NORTH,Direction.SOUTH};
+    private static final Direction[] Z={Direction.NORTH,Direction.SOUTH,Direction.EAST,Direction.WEST};
+    private static final int[] HEIGHTS={0,1,-1};
+
+    BusPlanner(Config config,Space space,boolean zFirst) {
+        this(config,space,zFirst,false);
+    }
+
+    private BusPlanner(Config config,Space space,boolean zFirst,boolean flat) {
+        this.flat=flat;
+        this.config=config;
+        this.space=space;
+        this.zFirst=zFirst;
+    }
+
+    static BlockPos port(BlockPos origin,Layout layout,int bit,Config cfg,Direction right) {
+        int row=layout==Layout.MATRIX ? bit/cfg.columns : 0;
+        int col=layout==Layout.MATRIX ? bit%cfg.columns : bit;
+        var axis=switch(layout) {
+            case RIGHT,MATRIX -> right;
+            default -> Direction.valueOf(Objects.requireNonNull(layout.name()));
+        };
+        return origin.relative(Objects.requireNonNull(axis),col*cfg.pitch).above(row*cfg.pitch);
+    }
+
+    public static @NonNull Layout oppositeSide(BlockPos a,BlockPos b) {
+        return Layout.valueOf(right(a,b).getOpposite().name());
+    }
+
+    static Direction right(BlockPos a,BlockPos b) {
+        int x=b.getX()-a.getX(),z=b.getZ()-a.getZ();
+        return Math.abs(x)>=Math.abs(z) ? (x>=0?Direction.SOUTH:Direction.NORTH)
+                : (z>=0?Direction.WEST:Direction.EAST);
+    }
+
+    // Une voie par hauteur au-dessus du croisement. Les deux approches
+    // restent parallèles pour retrouver chaque sortie sans mélanger les bits.
+    private Plan crossover(List<BlockPos> from,List<BlockPos> to) {
+        var lines=new ArrayList<Line>();
+        var main=right(from.getFirst(),to.getLast()).getCounterClockWise();
+        var side=main.getClockWise();
+        int cellsNeeded=0;
+        for (int bit=0;bit<config.width;bit++) {
+            var start=from.get(bit);
+            var end=to.get(bit);
+            int rise=2*bit;
+            var delta=end.subtract(Objects.requireNonNull(start));
+            int run=delta.getX()*main.getStepX()+delta.getZ()*main.getStepZ();
+            int shift=delta.getX()*side.getStepX()+delta.getZ()*side.getStepZ();
+            if (start.getY()!=end.getY() || run<2*rise+6 || config.finish(bit).material==Material.GLASS
+                    || (long)cellsNeeded+run+Math.abs(shift)+1>MAX_CELLS) return fail(bit,"path");
+            var path=new ArrayList<BlockPos>();
+            for (int i=0;i<=run;i++) {
+                int h=Math.max(0,Math.min(rise,Math.min(i,run-i)-1));
+                var p=start.relative(main,i).above(h);
+                path.add(i<=run/2?p:p.relative(side,shift));
+                if (i==run/2) for (int j=1;j<=Math.abs(shift);j++) path.add(p.relative(side,j*Integer.signum(shift)));
+            }
+            cellsNeeded+=path.size();
+            if (!reusable(path,bit,false)) return fail(bit,"path");
+            var line=new Line(bit,path,new TreeMap<>());
+            if (!claim(line,false)) return fail(bit,"contact");
+            lines.add(line);
+        }
+        return finish(lines,false);
+    }
+
+    Plan mapped(List<BlockPos> from,List<BlockPos> to) {
+        if (config.stairs && config.width>=2 && from.getFirst().getY()==from.getLast().getY()
+                && to.getFirst().getY()==to.getLast().getY()
+                && from.getLast().subtract(Objects.requireNonNull(from.getFirst())).equals(to.getFirst().subtract(Objects.requireNonNull(to.getLast())))) {
+            var crossed=new BusPlanner(config,space,zFirst).crossover(from,to);
+            if (crossed.valid()) return crossed;
+        }
+        if (config.stairs && config.start==config.end && (config.start==Layout.UP || config.start==Layout.DOWN)) {
+            Plan best=null;
+            long bestCost=Long.MAX_VALUE;
+            // Décalage transversal après la montée (négatif), au palier ou avant la montée.
+            for (int bend:new int[]{-9,9,0,7}) for (int side:new int[]{1,-1}) {
+                var route=new BusPlanner(config,space,zFirst).elbow(from,to,side,bend);
+                if (!route.valid()) continue;
+                long cost=compactCost(route);
+                if (cost<bestCost) {
+                    best=route;
+                    bestCost=cost;
+                }
+            }
+            if (best!=null) return best;
+        }
+        for (int bit=0;bit<config.width;bit++)
+            if (!reserve(from.get(bit),bit) || !reserve(to.get(bit),bit)) return fail(bit,"ports");
+        var lines=new ArrayList<Line>();
+        for (int bit=0;bit<config.width;bit++) {
+            var path=search(from.get(bit),to.get(bit),bit,false);
+            if (path.size()<2) return fail(bit,budget<=0?"budget":"path");
+            var line=new Line(bit,path,new TreeMap<>());
+            if (!claim(line,false)) return fail(bit,"contact");
+            lines.add(line);
+        }
+        return finish(lines,false);
+    }
+
+    // Une enveloppe par tranche mesure les débordements, même quand les
+    // extrémités imposent la même boîte englobante à toutes les variantes.
+    private long compactCost(Plan plan) {
+        long cost=0;
+        var slices=new HashMap<Integer,IntSummaryStatistics>();
+        var first=plan.lines.getFirst().path;
+        boolean x=right(first.getFirst(),first.getLast()).getAxis()==Direction.Axis.Z;
+        for (var line:plan.lines) {
+            cost+=line.path.size()*8L+line.ticks()*(config.mode==Mode.FAST?100:10);
+            for (var p:line.path) {
+                slices.computeIfAbsent(x?p.getX():p.getZ(),_->new IntSummaryStatistics()).accept(x?p.getZ():p.getX());
+                cost+=space.risks(p,line.bit)*100000L;
+            }
+        }
+        for (var span:slices.values()) cost+=span.getMax()-span.getMin();
+        return cost;
+    }
+
+    // Rejoindre le coude à plat, puis alterner les volées sur deux colonnes.
+    private Plan elbow(List<BlockPos> from,List<BlockPos> to,int side,int bend) {
+        var lines=new ArrayList<Line>();
+        var main=right(from.getFirst(),to.getFirst()).getCounterClockWise();
+        var across=main.getClockWise();
+        for (int bit=0;bit<config.width;bit++) {
+            var p=from.get(bit);
+            var end=to.get(bit);
+            var delta=end.subtract(Objects.requireNonNull(p));
+            int run=delta.getX()*main.getStepX()+delta.getZ()*main.getStepZ();
+            int shift=delta.getX()*across.getStepX()+delta.getZ()*across.getStepZ();
+            int rise=Math.abs(delta.getY());
+            int flights=(rise+9)/10;
+            boolean compact=bend<0;
+            int landing=compact?2:3;
+            int extra=run-rise-landing*(flights-1);
+            if (rise==0 || extra<6 || Math.abs(shift)<2 || (long)run+Math.abs(shift)+cells>8190)
+                return fail(bit,"path");
+            int offset=(bit%2)*side;
+            var path=new ArrayList<BlockPos>();
+            path.add(p);
+            int cross=bend==0?0:Math.min(Math.abs(shift)-2,Math.abs(bend))*Integer.signum(shift);
+            if (cross!=0 && flights<2) return fail(bit,"path");
+            int lead=shift+offset-cross;
+            for (int j=0;j<Math.abs(lead);j++)
+                path.add(p=p.relative(lead<0?across.getOpposite():across));
+            for (int j=0;j<3;j++) path.add(p=p.relative(main));
+            for (int f=0;f<flights;f++) {
+                if (f>0) {
+                    path.add(p=p.relative(main));
+                    if (!compact && f==1) for (int j=0;j<Math.abs(cross);j++)
+                        path.add(p=p.relative(cross<0?across.getOpposite():across));
+                    for (int j=1;j<landing;j++) path.add(p=p.relative(main));
+                }
+                for (int j=f*rise/flights;j<(f+1)*rise/flights;j++) {
+                    var q=p.relative(main).above(Integer.signum(delta.getY()));
+                    if (!space.clear((delta.getY()>0?p:q).above())) return fail(bit,"path");
+                    path.add(p=q);
+                }
+            }
+            path.add(p=p.relative(main));
+            int exit=(compact?cross:0)-offset;
+            for (int j=0;j<Math.abs(exit);j++) path.add(p=p.relative(exit<0?across.getOpposite():across));
+            for (int j=4;j<extra;j++) path.add(p=p.relative(main));
+            if (!p.equals(end)) return fail(bit,"ports");
+            for (var cell:path) if (space.cost(cell,bit)<0) return fail(bit,"path");
+            var line=new Line(bit,path,new TreeMap<>());
+            if (!claim(line,false)) return fail(bit,"contact");
+            lines.add(line);
+        }
+        return finish(lines,true);
+    }
+
+    Plan plan(BlockPos a,BlockPos b,BlockPos via) {
+        if (config.split()) {
+            if (config.valid() && config.alternating && config.outlets.size()==1 && config.stairs
+                    && config.start==Layout.RIGHT && config.end==Layout.RIGHT && via==null
+                    && a.getY()==b.getY() && (a.getX()==b.getX() || a.getZ()==b.getZ())) {
+                for (int upper=1;upper>=0;upper--) {
+                    var overpass=new BusPlanner(config,space,zFirst).crossing(a,b,upper);
+                    if (overpass.valid()) return overpass;
+                }
+            }
+            return compute(a,b,via);
+        }
+        int dx=Math.abs(a.getX()-b.getX()), dz=Math.abs(a.getZ()-b.getZ());
+        int rise=Math.abs(b.getY()-a.getY());
+        if (config.valid() && config.width>1 && config.stairs && config.branch==null && via==null
+                && config.start==config.end && (config.start==Layout.UP || config.start==Layout.DOWN)
+                && Math.min(dx,dz)<=1 && rise>0 && Math.max(dx,dz)>=rise+2 && (long)(dx+dz+1)*config.width<=MAX_CELLS
+                && (config.mode==Mode.AUTO || config.mode==Mode.COMPACT || config.mode==Mode.SYNC)) {
+            var side=right(a,b);
+            for (var dir:List.of(side,side.getOpposite())) {
+                var ramp=new BusPlanner(config,space,zFirst).interleaved(a,b,dir);
+                if (ramp.valid()) return ramp;
+            }
+        }
+        if (config.valid() && config.stairs && config.branch==null && via==null
+                && config.start==config.end && (config.start==Layout.RIGHT
+                    || config.start==oppositeSide(a,b))
+                && dx>0 && dz>0 && b.getY()-a.getY()>Math.max(dx,dz)) {
+            for (int offset:new int[]{0,-1,1,-2,2}) {
+                var ramp=new BusPlanner(config,space,zFirst).compute(a,b,null,true,offset,offset);
+                if (ramp.valid()) return ramp;
+                if (ramp.reason.equals("budget")) break;
+            }
+        }
+        if (config.valid() && config.width>1 && config.start==Layout.RIGHT && config.end==Layout.RIGHT
+                && config.branch==null && config.mode!=Mode.ECONOMY && a.getY()==b.getY()
+                && (via==null ? a.getX()!=b.getX() && a.getZ()!=b.getZ() : via.getY()==a.getY())) {
+            // Un détour entre deux murs peut demander de tourner plus tôt à l'aller
+            // et plus tard au retour. Borner les essais avant la recherche générale.
+            for (int offset:new int[]{0,-1,1,-2,2,-3,3,-4,4}) {
+                var candidate=new BusPlanner(config,space,zFirst);
+                var bends=candidate.compute(a,b,via,true,offset,via==null?offset:-offset);
+                if (bends.valid()) return bends;
+                if (bends.reason.equals("budget")) break;
+                if (via!=null && offset!=0) {
+                    var same=new BusPlanner(config,space,zFirst).compute(a,b,via,true,offset,offset);
+                    if (same.valid()) return same;
+                }
+            }
+        }
+        if (via==null && config.width>1 && config.branch==null && config.start==config.end && a.getY()==b.getY()
+                && (a.getX()==b.getX() || a.getZ()==b.getZ()) && !a.equals(b)
+                && config.mode!=Mode.ECONOMY && (config.start==Layout.RIGHT || config.start==Layout.UP || config.start==Layout.DOWN)) {
+            var bypass=bypass(a,b);
+            if (bypass!=null) return bypass;
+        }
+        var result=compute(a,b,via);
+        // Libérer les pistes déjà tracées et réserver en premier la plus contrainte.
+        if (!result.valid() && result.failed>0 && config.branch==null
+                && Set.of("path","contact","budget","relay").contains(result.reason)) {
+            var retry=new BusPlanner(config,space,zFirst);
+            retry.priorityBit=result.failed;
+            var alternate=retry.compute(a,b,via);
+            if (alternate.valid()) return alternate;
+        }
+        // Une rampe peut manquer de paliers pour les relais. Essayer de longer l’obstacle.
+        if (result.reason.equals("relay") && config.stairs && a.getY()==b.getY()
+                && config.start==config.end && (via==null || via.getY()==a.getY())
+                && (config.branch==null || config.branch.getY()==a.getY())) {
+            var detour=new BusPlanner(config,space,zFirst,true).compute(a,b,via);
+            if (detour.valid()) return detour;
+        }
+        return result;
+    }
+
+    // Deux groupes contournent un obstacle puis retrouvent leur ordre.
+    private Plan bypass(BlockPos a,BlockPos b) {
+        int run=a.distManhattan(Objects.requireNonNull(b));
+        if (run<8 || (long)(run+1)*config.width>MAX_CELLS) return null;
+        var side=right(a,b);
+        var forward=side.getCounterClockWise();
+        for (int shift=0;shift<=Math.min(12,config.width*config.pitch);shift++) {
+            var candidate=new BusPlanner(config,space,zFirst);
+            var lines=new ArrayList<Line>();
+            for (int bit=0;bit<config.width;bit++) {
+                var origin=port(a,config.start,bit,config,side);
+                var dir=bit<config.width/2?side.getOpposite():side;
+                int lead=2+(config.start==Layout.RIGHT?Math.min(bit,config.width-1-bit)*config.pitch:0);
+                if (shift>0 && 2*lead+2>run) break;
+                var path=new ArrayList<BlockPos>();
+                path.add(origin);
+                for (int i=0;i<run;i++) {
+                    if (i==lead || i==run-lead) for (int n=0;n<shift;n++)
+                        path.add(path.getLast().relative(i==lead?Objects.requireNonNull(dir):dir.getOpposite()));
+                    path.add(path.getLast().relative(forward));
+                }
+                if (!Objects.equals(path.getLast(),port(b,config.end,bit,config,side))) break;
+                var line=new Line(bit,path,new TreeMap<>());
+                if (path.stream().anyMatch(p->space.cost(p,line.bit)<0 || space.risks(p,line.bit)>0)
+                        || !candidate.claim(line,false)) break;
+                lines.add(line);
+            }
+            if (lines.size()==config.width) {
+                var result=candidate.finish(lines,false);
+                if (result.valid()) return result;
+            }
+        }
+        return null;
+    }
+
+    private Plan compute(BlockPos a,BlockPos b,BlockPos via) {
+        return compute(a,b,via,false,0,0);
+    }
+
+    private Plan compute(BlockPos a,BlockPos b,BlockPos via,boolean parallel,int offset,int exitOffset) {
+        if (!config.valid() || a.equals(Objects.requireNonNull(b))) return fail(0,"markers");
+        var right=right(a,b);
+        if (config.branch==null && config.start==config.end && a.getX()==b.getX() && a.getZ()==b.getZ()
+                && config.start==Layout.RIGHT) {
+            for (int bit=0;bit<config.width;bit++) {
+                access.add(port(a,config.start,bit,config,right).west());
+                access.add(port(b,config.end,bit,config,right).east());
+            }
+        }
+        for (int bit=0;bit<config.width;bit++) {
+            if (!reserve(port(a,config.start,bit,config,right),bit)
+                    || !reserve(config.output(b,bit,right),bit)
+                    || config.branch!=null && !reserve(port(config.branch,config.end,bit,config,right),bit))
+                return fail(bit,"ports");
+        }
+        var lines=new ArrayList<Line>();
+        for(int index=0;index<config.width;index++) {
+            int bit=priorityBit<0?index:index==0?priorityBit:index<=priorityBit?index-1:index;
+            var from=port(a,config.start,bit,config,right);
+            for (int k=0;k<(config.branch==null?1:2);k++) {
+                var to=k==0?config.output(b,bit,right):port(config.branch,config.end,bit,config,right);
+                BlockPos middle=via==null || k!=0 ? null : port(via,config.start,bit,config,right);
+                List<BlockPos> path;
+                if (parallel) {
+                    path=new ArrayList<>();
+                    path.add(from);
+                    if (middle!=null && !bend(path,middle,bit,right,offset)) return fail(bit,"path");
+                    if (to.getY()>from.getY()) {
+                        if (!risingBend(path,to,bit,right,exitOffset)) return fail(bit,"path");
+                    } else if (!bend(path,to,bit,right,exitOffset)) return fail(bit,"path");
+                    for (var p:path) if (blocked(p,bit,null) || space.cost(p,bit)<0) return fail(bit,"path");
+                } else if (middle==null || Objects.equals(middle,from) || Objects.equals(middle,to)) {
+                    path=k==0 && bit>0 && !config.split() ? adapter(a,b,bit,right) : List.of();
+                    if (path.isEmpty()) path=search(from,to,bit,k==1);
+                }
+                else {
+                    path=search(from,middle,bit,false);
+                    if (!path.isEmpty()) {
+                        var tail=search(middle,to,bit,false);
+                        if (tail.isEmpty()) path=List.of();
+                        else path.addAll(tail.subList(1,tail.size()));
+                    }
+                }
+                if (path.size()<2) return fail(bit,budget<=0?"budget":"path");
+                var line=new Line(bit,path,new TreeMap<>());
+                if (!claim(line,k==1)) return fail(bit,"contact");
+                lines.add(line);
+            }
+        }
+        if (priorityBit>=0) lines.sort(Comparator.comparingInt(line->line.bit()));
+        return finish(lines,false);
+    }
+
+    // Les deux demi-bus se croisent à deux hauteurs, sans partager de support.
+    private Plan crossing(BlockPos a,BlockPos b,int upper) {
+        var right=right(a,b);
+        var forward=right.getCounterClockWise();
+        int run=a.distManhattan(Objects.requireNonNull(b));
+        int pitch=config.pitch;
+        int offset=3+(config.count(0)-1)*pitch;
+        if (run<offset+3 || (long)run*config.width>MAX_CELLS) return fail(0,"budget");
+        var lines=new ArrayList<Line>();
+        for (int bit=0;bit<config.width;bit++) {
+            int group=bit%2;
+            var from=port(a,Layout.RIGHT,bit,config,right);
+            var to=config.output(b,bit,right);
+            var turn=group==0?3+bit/2*pitch:run-3-bit/2*pitch;
+            int shift=to.distManhattan(from.relative(forward,run));
+            var across=Objects.requireNonNull(group==0?right.getOpposite():right);
+            if (shift>MAX_CELLS || !Objects.equals(from.relative(forward,run).relative(across,shift),to)
+                    || group==upper && config.finish(bit).material==Material.GLASS) return fail(bit,"path");
+            var path=new ArrayList<BlockPos>();
+            for (int i=0;i<=run;i++) {
+                int height=group==upper?Math.min(2,Math.min(i,run-i)):0;
+                var p=from.relative(forward,i).above(height);
+                if (i<=turn) path.add(p);
+                if (i==turn) for (int j=1;j<=shift;j++) path.add(p.relative(across,j));
+                if (i>turn) path.add(p.relative(across,shift));
+            }
+            if ((cells+=path.size())>MAX_CELLS) return fail(bit,"budget");
+            for (int i=0;i<path.size();i++) {
+                var cell=path.get(i);
+                if (space.cost(cell,bit)<0) return fail(bit,"path");
+                if (i>0 && cell.getY()!=path.get(i-1).getY()) {
+                    var lower=cell.getY()<path.get(i-1).getY()?cell:path.get(i-1);
+                    if (!space.clear(lower.above())) return fail(bit,"path");
+                }
+            }
+            var line=new Line(bit,path,new TreeMap<>());
+            if (!claim(line,false)) return fail(bit,"contact");
+            lines.add(line);
+        }
+        cells=0;
+        return finish(lines,false);
+    }
+
+    // Deux colonnes décalées d'un étage. Un palier de deux pas ménage le relais.
+    private Plan interleaved(BlockPos a,BlockPos b,Direction side) {
+        int dy=b.getY()-a.getY(), rise=Math.abs(dy);
+        int run=Math.max(Math.abs(a.getX()-b.getX()),Math.abs(a.getZ()-b.getZ()));
+        int flights=(rise+11)/12, spare=run-rise-2*flights;
+        // Sur laine ou béton, le relais alimente directement le bloc de la marche suivante.
+        boolean shortLanding=spare<0 && dy>0 && rise>=14 && rise<=25 && run==rise+3;
+        if (shortLanding) { flights=2;spare=0; }
+        if (spare<0) return fail(0,"relay");
+        var forward=right(a,b).getCounterClockWise();
+        var foot=a.relative(forward,run).atY(b.getY());
+        boolean staggered=!Objects.equals(foot,b);
+        if (staggered && !Objects.equals(foot.relative(Objects.requireNonNull(side)),b)) return fail(0,"ports");
+        var lines=new ArrayList<Line>();
+        for (int bit=0;bit<config.width;bit++) {
+            var path=new ArrayList<BlockPos>();
+            var p=port(a,config.start,bit,config,side);
+            path.add(p);
+            boolean shifted=((bit&1)!=0)^staggered;
+            if (shifted) path.add(p=p.relative(Objects.requireNonNull(side)));
+            int relay=-1;
+            int lead=1+spare/2;
+            for (int i=0;i<lead;i++) path.add(p=p.relative(forward));
+            for (int f=0;f<flights;f++) {
+                int steps=shortLanding?(f==0?rise-13:13):(f+1)*rise/flights-f*rise/flights;
+                for (int i=0;i<steps;i++) {
+                    var q=p.relative(forward).above(Integer.signum(dy));
+                    if (!space.clear((dy>0?p:q).above())) return fail(bit,"path");
+                    path.add(p=q);
+                }
+                int flatSteps=f+1==flights?1+spare-spare/2:shortLanding?1:2;
+                if (shortLanding && f==0) relay=path.size();
+                for (int i=0;i<flatSteps;i++) path.add(p=p.relative(forward));
+            }
+            if ((bit&1)!=0) path.add(p=p.relative(staggered?Objects.requireNonNull(side):side.getOpposite()));
+            if (!Objects.equals(p,port(b,config.end,bit,config,side))) return fail(bit,"ports");
+            for (var cell:path) if (space.cost(cell,bit)<0) return fail(bit,"path");
+            var line=new Line(bit,path,new TreeMap<>());
+            if (relay>=0) {
+                if (!space.relayAllowed(path.get(relay)) || config.finish(bit).material==Material.GLASS || space.glass(path.get(relay+1).below()))
+                    return fail(bit,"relay");
+                line.delays.put(relay,1);
+            }
+            if (!claim(line,false)) return fail(bit,"contact");
+            lines.add(line);
+        }
+        return finish(lines,true);
+    }
+
+    Plan finish(List<Line> lines,boolean woven) {
+        for (var line:lines) {
+            var path=line.path;
+            int bit=line.bit;
+            if ((cells+=path.size())>MAX_CELLS) return fail(bit,"budget");
+            int start=0, reach=space.inputPower(path.getFirst());
+            if (!line.delays.isEmpty()) {
+                int preset=line.delays.keySet().iterator().next();
+                if (preset>reach) return fail(bit,"relay");
+                start=preset+1;
+                reach=15;
+            }
+            while (path.size()-start>reach) {
+                int i=Math.min(start+reach,path.size()-2);
+                while (i>start && (!line.straight(i) || !space.relayAllowed(path.get(i)))) i--;
+                if (i<=start) return fail(bit,"relay");
+                line.delays.put(i,1);
+                start=i+1;
+                reach=15;
+            }
+        }
+        if (config.sync || config.mode==Mode.SYNC) {
+            int target=lines.stream().mapToInt(line->line.ticks()).max().orElse(0);
+            for (var line:lines) if (!line.balance(target,space)) return fail(line.bit,"sync");
+        }
+        return new Plan(List.copyOf(lines),-1,woven?"interleaved":"");
+    }
+
+    private Plan fail(int bit,String reason) { return new Plan(List.of(),bit,reason); }
+
+    // Dans un coude, la piste intérieure tourne en premier. Garder les deux
+    // extrémités droites pour le raccordement et la traversée du passage.
+    private boolean bend(List<BlockPos> path,BlockPos end,int bit,Direction right,int turnOffset) {
+        var forward=right.getCounterClockWise();
+        var delta=end.subtract(Objects.requireNonNull(path.getLast()));
+        int run=delta.getX()*forward.getStepX()+delta.getZ()*forward.getStepZ();
+        int shift=delta.getX()*right.getStepX()+delta.getZ()*right.getStepZ();
+        int span=(config.width-1)*config.pitch;
+        if (run<0 || shift!=0 && run<span+4 || (long)run+Math.abs(shift)+path.size()+cells>MAX_CELLS) return false;
+        int row=shift>0 ? config.width-1-bit : bit;
+        int turn=shift==0 ? -1 : Math.clamp((run-span)/2+turnOffset,2,run-span-2)+row*config.pitch;
+        var side=shift>0?right:right.getOpposite();
+        for (int i=0;i<run;i++) {
+            if (i==turn) for (int j=0;j<Math.abs(shift);j++) path.add(path.getLast().relative(side));
+            path.add(path.getLast().relative(forward));
+        }
+        return path.getLast().equals(end);
+    }
+    // Décaler les pistes à plat avant de monter. Si les coudes manquent
+    // de place, prolonger le pied du bus et revenir vers B en haut.
+    private boolean risingBend(List<BlockPos> path,BlockPos end,int bit,Direction right,int offset) {
+        var forward=right.getCounterClockWise();
+        var start=path.getFirst();
+        int run=Math.max(Math.abs(start.getX()-end.getX()),Math.abs(start.getZ()-end.getZ()));
+        int extra=Math.max(0,(config.width-1)*config.pitch+4-run);
+        var top=end.relative(forward,extra);
+        // Gagner un niveau avant le premier coude pour franchir les fils sous le bus.
+        boolean lift=end.getY()-start.getY()>7;
+        var foot=top.atY(start.getY()+(lift?1:0));
+        if (lift) path.set(0,start.above());
+        int lane=config.start==Layout.RIGHT?bit:config.width-1-bit;
+        if (!bend(path,foot,lane,right,offset)) return false;
+        if (lift) {
+            path.set(0,start);
+            if (!space.clear(start.above())) return false;
+        }
+        var climb=ladder(foot,top,bit,forward);
+        if (climb.isEmpty()) return false;
+        path.addAll(climb.subList(1,climb.size()));
+        for (int i=1;i<=extra;i++) path.add(top.relative(forward.getOpposite(),i));
+        return true;
+    }
+
+    private boolean reserve(BlockPos p,int bit) { return ports.putIfAbsent(p,bit)==null; }
+
+    private boolean blocked(BlockPos p,int bit,BlockPos allowed) {
+        if (access.contains(p) || access.contains(p.below())) return true;
+        if (headroom.contains(p) || headroom.contains(p.below())) return true;
+        for(int y=-1;y<=1;y++) {
+            var q=p.above(y);
+            if (occupied.contains(q) || ports.getOrDefault(q,bit)!=bit) return true;
+            for(var d:X) {
+                var n=q.relative(Objects.requireNonNull(d));
+                // Deux bits peuvent se toucher dans une proposition à risque, jamais partager une case.
+                if (occupied.contains(n) && !Objects.equals(n,allowed)
+                        && (!space.previewCoupling() || lanes.get(n)==bit)) return true;
+                if (!space.previewCoupling() && ports.getOrDefault(n,bit)!=bit) return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean claim(Line line,boolean branch) {
+        var path=line.path;
+        for(int i=branch?1:0;i<path.size();i++) {
+            var p=path.get(i);
+            var prev=i==0?null:path.get(i-1);
+            if (blocked(p,line.bit,prev)) return false;
+            occupied.add(p);
+            lanes.put(p,line.bit);
+            if (prev!=null && p.getY()!=prev.getY()) {
+                var air=(p.getY()<prev.getY()?p:prev).above();
+                if (occupied.contains(air) || occupied.contains(air.above())) return false;
+                // Le verre de la marche suivante laisse monter le signal à travers lui.
+                if (i+1>=path.size() || !line.needsGlass(i+1)) headroom.add(air);
+            }
+        }
+        return true;
+    }
+
+    // Un coude par étage, puis une rampe par colonne. Les étages ne se croisent jamais.
+    private List<BlockPos> adapter(BlockPos a,BlockPos b,int bit,Direction right) {
+        var from=port(a,config.start,bit,config,right);
+        var to=port(b,config.end,bit,config,right);
+        boolean reverse=config.end==Layout.UP || config.end==Layout.DOWN;
+        if(reverse) { var tmp=from;from=to;to=tmp; }
+        Direction forward=right.getCounterClockWise();
+        var sideways=switch(reverse?config.start:config.end) {
+            case RIGHT -> right;
+            case NORTH,SOUTH,EAST,WEST -> Direction.valueOf(Objects.requireNonNull((reverse?config.start:config.end).name()));
+            default -> null;
+        };
+        if (sideways==null || sideways.getAxis()!=right.getAxis() || a.getY()!=b.getY()
+                || a.getX()!=b.getX() && a.getZ()!=b.getZ() || !config.stairs
+                || !reverse && config.start!=Layout.UP && config.start!=Layout.DOWN) return List.of();
+        if (reverse) forward=forward.getOpposite();
+        var path=new ArrayList<BlockPos>();
+        var p=from;
+        path.add(p);
+        int run=a.distManhattan(Objects.requireNonNull(b));
+        int rise=Math.abs(from.getY()-to.getY());
+        if (run<8+rise+3*(rise/9)) return List.of();
+        for(int i=1;i<=run;i++) {
+            if (i==3) for(int j=0;j<bit*config.pitch;j++) {
+                p=p.relative(sideways);
+                path.add(p);
+            }
+            int dy=i>=7 && (i-7)%12<9 ? Integer.compare(to.getY(),p.getY()):0;
+            var q=p.relative(forward).above(dy);
+            if (dy!=0 && !space.clear((dy>0?p:q).above())) return List.of();
+            p=q;
+            path.add(p);
+        }
+        if (!p.equals(to)) return List.of();
+        for (var q:path) if (blocked(q,bit,null) || space.cost(q,bit)<0) return List.of();
+        if (reverse) Collections.reverse(path);
+        return path;
+    }
+
+    // Deux colonnes alternées. Les paliers opposés ramènent la sortie sur l'axe.
+    private List<BlockPos> ladder(BlockPos start,BlockPos end,int bit,@NonNull Direction forward) {
+        int height=end.getY()-start.getY();
+        if (height<2 || height>MAX_CELLS-cells || start.getX()!=end.getX()
+                || start.getZ()!=end.getZ()) return List.of();
+        var path=new ArrayList<BlockPos>();
+        path.add(start);
+        // Décaler le départ d'une case pour revenir sur l'axe après un nombre impair de marches.
+        boolean odd=height%2!=0;
+        if (odd) path.add(start.relative(forward));
+        // Nombre impair de volées, pour compenser tous les déplacements latéraux.
+        int flights=height<=14?1:((height+11)/12)|1;
+        int pairs=(height+1)/2;
+        // Une arrivée opaque ne doit pas recouvrir l'avant-dernière marche.
+        boolean solidExit=height>=7 && !space.clear(end.below()) && !space.glass(end.below());
+        boolean extend=solidExit && flights>1 && pairs/flights<3;
+        int flight=0;
+        int landing=2*((pairs+flights-1)/flights)-(odd?1:0);
+        for (int y=1;y<=height;y++) {
+            boolean back=flight%2!=0;
+            var p=path.getLast();
+            boolean east=odd && y<=2 ? y==1 : (y%2!=height%2)!=back;
+            if (solidExit && y==height) east=true;
+            if (solidExit && !extend && y==height-3) east=false;
+            var q=p.above().relative(east?forward:forward.getOpposite());
+            path.add(q);
+            if (y==landing && y<height) {
+                var dir=back?forward:forward.getOpposite();
+                path.add(q.relative(Objects.requireNonNull(dir)));
+                path.add(q.relative(Objects.requireNonNull(dir),2));
+                if (extend && flight==0) {
+                    path.add(q.relative(Objects.requireNonNull(dir),3));
+                    path.add(q.relative(Objects.requireNonNull(dir),4));
+                }
+                flight++;
+                landing+=2*(pairs/flights+(flight<pairs%flights?1:0));
+            }
+        }
+        if (!path.getLast().equals(end)) return List.of();
+        for (int i=0;i<path.size();i++) {
+            var p=path.get(i);
+            if (blocked(p,bit,null) || space.cost(p,bit)<0) return List.of();
+            if (i+1<path.size() && path.get(i+1).getY()>p.getY()) {
+                var above=p.above();
+                if (!space.clear(above) && !space.glass(above)) return List.of();
+            }
+        }
+        return path;
+    }
+
+    // Chaque tour monte ou descend de trois ou quatre marches. Les paliers
+    // alternent de côté pour ramener le dernier tour sur l'axe des repères.
+    private List<BlockPos> spiral(BlockPos start,BlockPos end,int bit,Direction side) {
+        int height=Math.abs(end.getY()-start.getY());
+        if (height<3 || height>MAX_CELLS-cells) return List.of();
+        int rise=Integer.signum(end.getY()-start.getY());
+        int flights=((height+11)/12)|1;
+        var path=new ArrayList<BlockPos>();
+        path.add(start);
+        for (int f=0;f<flights;f++) {
+            int steps=height/flights+(f<height%flights?1:0);
+            Direction out=f%2==0?Direction.EAST:Direction.WEST;
+            int turns=(steps+3)/4;
+            // Un tour rectangulaire si la hauteur ne se décompose pas en 3 et 4.
+            int width=steps==5?2:1;
+            if (width>1) turns=1;
+            int flats=turns*(2*width+2)-steps;
+            for (int t=0;t<turns;t++) {
+                int level=width==1?Math.min(1,flats):flats;
+                flats-=level;
+                for (int i=0;i<2*width+2;i++) {
+                    Direction d=i<width?out:i==width?side:i<=2*width?out.getOpposite():side.getOpposite();
+                    path.add(path.getLast().relative(Objects.requireNonNull(d)).above(i<level?0:rise));
+                }
+            }
+            if (f+1<flights) {
+                path.add(path.getLast().relative(out.getOpposite()));
+                path.add(path.getLast().relative(out.getOpposite()));
+            }
+        }
+        if (!path.getLast().equals(end)) return List.of();
+        for (int i=1;i<path.size();i++) {
+            var p=path.get(i);
+            var prev=path.get(i-1);
+            if (blocked(p,bit,null) || space.cost(p,bit)<0) return List.of();
+            if (p.getY()!=prev.getY() && !space.clear((rise>0?prev:p).above())) return List.of();
+        }
+        return path;
+    }
+
+    // Seule la frontière A* survit au tick. À la reprise, les chemins sont revérifiés
+    // dans le monde courant avant la création de l'aperçu.
+    private record Key(BlockPos start,BlockPos end,int bit,boolean branch,boolean zFirst,boolean flat,
+                       boolean coupling,int budget) {}
+    private static final class Frontier {
+        final Key key;
+        PriorityQueue<Node> queue=new PriorityQueue<>(Comparator.comparingInt((Node n)->n.score()).thenComparingInt(n->n.distance()));
+        Map<BlockPos,Integer> best=new HashMap<>();
+        int used;
+        List<BlockPos> path;
+        Frontier(Key key) {
+            this.key=key;
+            queue.add(new Node(Objects.requireNonNull(key.start),0,0,distance(key.start,key.end),null));
+            best.put(key.start,0);
+        }
+        void finish(List<BlockPos> result) {
+            path=List.copyOf(result);
+            queue=null;
+            best=null;
+        }
+    }
+
+    private static final class Yield extends RuntimeException {
+        private static final long serialVersionUID=1L;
+        Yield() { super(null,null,false,false); }
+    }
+
+    public static final class Slices {
+        private static final ThreadLocal<Slices> ACTIVE=new ThreadLocal<>();
+        BusWorld.Direct direct;
+        static Slices current() { return ACTIVE.get(); }
+        void pauseLine(int lane) { bit=lane; checkActive(); throw new Yield(); }
+        private final List<Frontier> searches=new ArrayList<>();
+        private int index,remaining,bit,expanded;
+        private final java.util.function.BooleanSupplier valid;
+        private boolean cancelled;
+        public Slices() { this(()->true); }
+        public Slices(java.util.function.BooleanSupplier valid) { this.valid=Objects.requireNonNull(valid); }
+        private void checkActive() {
+            if (cancelled || !valid.getAsBoolean()) {
+                cancelled=true;
+                searches.clear();
+                throw new Yield();
+            }
+        }
+        static void checkCurrent() {
+            var current=ACTIVE.get();
+            if (current!=null) current.checkActive();
+        }
+        public boolean checkingLines() { return direct!=null && !direct.fallback; }
+        public int bit() { return bit; }
+        public int expanded() { return expanded; }
+        // L’épuisement termine la variante en cours sans jeter les trajets déjà calculés.
+        private static final int LIMIT=156000;
+        static boolean exhausted() {
+            var current=ACTIVE.get();
+            return current!=null && current.expanded>=LIMIT;
+        }
+        public <T> @org.jspecify.annotations.Nullable T advance(java.util.function.Supplier<T> action) {
+            index=0;
+            remaining=1200;
+            ACTIVE.set(this);
+            try {
+                checkActive();
+                var result=action.get();
+                checkActive();
+                return result;
+            }
+            catch (Yield pause) { return null; }
+            finally { ACTIVE.remove(); }
+        }
+        private Frontier resume(Key key) {
+            if (index<searches.size() && !searches.get(index).key.equals(key))
+                searches.subList(index,searches.size()).clear();
+            if (index==searches.size()) searches.add(new Frontier(key));
+            return searches.get(index++);
+        }
+    }
+
+    private boolean reusable(List<BlockPos> path,int bit,boolean branch) {
+        for (int i=0;i<path.size();i++) {
+            var p=path.get(i);
+            if (space.cost(p,bit)<0 || i>0 && blocked(p,bit,branch && i==1?path.getFirst():null)) return false;
+            if (i==0) continue;
+            var prev=path.get(i-1);
+            if (prev.getY()!=p.getY()) {
+                var air=(prev.getY()<p.getY()?prev:p).above();
+                if (occupied.contains(air) || occupied.contains(air.above()) || !space.clear(air)) return false;
+            }
+        }
+        return true;
+    }
+
+    private record Node(@NonNull BlockPos p,int cost,int score,int distance,Node parent) {}
+    private static int distance(BlockPos p,BlockPos end) {
+        return Math.max(Math.abs(p.getY()-end.getY()),Math.abs(p.getX()-end.getX())+Math.abs(p.getZ()-end.getZ()));
+    }
+    private List<BlockPos> search(BlockPos start,BlockPos end,int bit,boolean branch) {
+        if (space.cost(start,bit)<0 || space.cost(end,bit)<0 || blocked(end,bit,null) || !branch && blocked(start,bit,null)) return List.of();
+        int run=Math.abs(start.getX()-end.getX())+Math.abs(start.getZ()-end.getZ());
+        boolean direct=config.stairs && !flat && !branch && config.branch==null
+                && ports.containsKey(start) && ports.containsKey(end);
+        if (direct && end.getY()-start.getY()>run && (start.getX()==end.getX() || start.getZ()==end.getZ())) {
+            var forward=right(start,end).getCounterClockWise();
+            if (run>0 && run<MAX_CELLS-cells) {
+                var foot=end.atY(start.getY());
+                var climb=ladder(foot,end,bit,forward);
+                if (!climb.isEmpty()) {
+                    var path=new ArrayList<BlockPos>();
+                    for(int i=0;i<run;i++) {
+                        var p=start.relative(forward,i);
+                        if(blocked(p,bit,null) || space.cost(p,bit)<0) break;
+                        path.add(p);
+                    }
+                    if(path.size()==run) {
+                        path.addAll(climb);
+                        return path;
+                    }
+                }
+            } else if (config.finish(bit).material()==Material.GLASS || config.width>1 && config.pitch==2) {
+                var climb=ladder(start,end,bit,forward);
+                if (!climb.isEmpty()) return climb;
+            }
+        }
+        if (config.stairs && !flat && start.getX()==end.getX() && start.getZ()==end.getZ()) {
+            var path=spiral(start,end,bit,zFirst?Direction.NORTH:Direction.SOUTH);
+            if (!path.isEmpty()) return path;
+            if (direct) {
+                var climb=ladder(start,end,bit,Direction.EAST);
+                if (!climb.isEmpty()) return climb;
+            }
+        }
+        // Une arrivée entourée de blocs peut coûter toute la recherche depuis A.
+        // Vérifier qu’au moins un dernier pas est possible avant de parcourir le volume.
+        boolean entrance=false;
+        for (var dir:X) {
+            for (int dy:HEIGHTS) {
+                if (dy!=0 && (flat || !config.stairs)) continue;
+                var near=end.relative(Objects.requireNonNull(dir)).above(dy);
+                if (near.equals(start) || !blocked(near,bit,branch?start:null) && space.cost(near,bit)>=0) {
+                    entrance=true;
+                    break;
+                }
+            }
+            if (entrance) break;
+        }
+        if (!entrance) return List.of();
+        boolean stack=config.width>1 && config.start==config.end && (config.start==Layout.DOWN || config.start==Layout.UP);
+        var slice=Slices.ACTIVE.get();
+        var key=new Key(start,end,bit,branch,zFirst,flat,space.previewCoupling(),budget);
+        var frontier=slice==null?new Frontier(key):slice.resume(key);
+        budget-=frontier.used;
+        if (frontier.path!=null)
+            return reusable(frontier.path,bit,branch)?new ArrayList<>(frontier.path):List.of();
+        var queue=frontier.queue;
+        var best=frontier.best;
+        while(!queue.isEmpty() && budget>0) {
+            if (slice!=null) {
+                slice.checkActive();
+                if (Slices.exhausted()) { budget=0; break; }
+                slice.bit=bit;
+                if (slice.remaining--<=0) throw new Yield();
+                slice.expanded++;
+            }
+            budget--;
+            frontier.used++;
+            var node=queue.remove();
+            var p=node.p;
+            if (node.cost!=best.get(p)) continue;
+            if (p.equals(end)) {
+                var path=new ArrayList<BlockPos>();
+                for(var it=node;it!=null;it=it.parent) path.add(it.p);
+                Collections.reverse(path);
+                frontier.finish(path);
+                return slice==null || reusable(path,bit,branch)?path:List.of();
+            }
+            for (var d:zFirst?Z:X) for(int dy:HEIGHTS) {
+                if (dy!=0 && (flat || !config.stairs)) continue;
+                var q=p.relative(Objects.requireNonNull(d)).above(dy);
+                int cost=node.cost+10;
+                if (best.getOrDefault(q,Integer.MAX_VALUE)<=cost) continue;
+                if (node.parent!=null && q.getX()==node.parent.p.getX() && q.getZ()==node.parent.p.getZ()) continue;
+                if (blocked(q,bit,branch && node.parent==null?start:null)) continue;
+                if (dy!=0) {
+                    var air=(dy>0?p:q).above();
+                    if (occupied.contains(air) || occupied.contains(air.above()) || !space.clear(air)) continue;
+                    cost+=config.mode==Mode.COMPACT?6:2;
+                }
+                int support=space.cost(q,bit);
+                if (support<0) continue;
+                if (support>0) cost+=config.mode==Mode.ECONOMY?12:config.mode==Mode.COMPACT?0:1;
+                if (support==2) cost+=30;
+                // En dernier recours, préférer un détour aux branchements supplémentaires.
+                cost+=space.risks(q,bit)*120;
+                if (node.parent!=null && !p.subtract(node.parent.p).equals(q.subtract(p)))
+                    cost+=config.mode==Mode.FAST?8:1;
+                if (cost>=best.getOrDefault(q,Integer.MAX_VALUE)) continue;
+                best.put(q,cost);
+                int left=distance(q,end);
+                int estimate=left*(budget<32000?16:12);
+                if (stack) {
+                    // Garder les étages proches de leurs deux ports sans interdire de détour.
+                    int height=Math.abs(q.getY()-end.getY());
+                    estimate=left*21+height*12;
+                }
+                queue.add(new Node(q,cost,cost+estimate,left,node));
+            }
+        }
+        frontier.finish(List.of());
+        return List.of();
+    }
+}

@@ -1,0 +1,149 @@
+{
+  "schema": 1,
+  "lessons": [
+    {
+      "title": "Le répéteur",
+      "concept": "Quand l’entrée s’allume, le répéteur attend puis renvoie un signal à pleine puissance (15).",
+      "details": "Aligne un levier, trois poudres, un répéteur et une lampe. Oriente la flèche vers la lampe. Clique droit pour changer le délai.",
+      "expert": "Alimente le côté du répéteur avec un deuxième répéteur pointé vers lui. La sortie se verrouille et garde son état.",
+      "question": "Combien de ticks de jeu (GT) faut-il pour 3 ticks de redstone (RT) ?",
+      "hint": "Compte 2 GT pour chaque RT. À vitesse normale, 1 RT dure 0,1 s.",
+      "answer": "6"
+    },
+    {
+      "title": "Logique · XOR",
+      "concept": "Avec XOR, la lampe s’allume quand une seule des deux entrées est active.",
+      "details": "Dans le simulateur, essaie 00, 01, 10 et 11. Compare XOR à OU. Un 1 indique une entrée active.",
+      "expert": "Pour additionner deux bits, XOR donne la somme et ET donne la retenue.",
+      "question": "Les deux entrées valent 1. Que donne XOR ?",
+      "hint": "Compte les entrées allumées. Il en faut exactement une pour obtenir 1.",
+      "answer": "0"
+    },
+    {
+      "title": "Lire un bus",
+      "concept": "Un bus est un groupe de fils. Chaque fil transporte une valeur, 0 ou 1, appelée bit.",
+      "details": "Aligne quatre leviers. De droite à gauche, donne-leur les valeurs 1, 2, 4 et 8. Additionne les valeurs des leviers allumés.",
+      "expert": "Pour lire aussi des nombres négatifs sur quatre bits, compte le levier de gauche pour −8. Ce codage se nomme complément à deux.",
+      "question": "Sans signe, quel nombre représente 1011 ?",
+      "hint": "Additionne 8, 2 et 1.",
+      "answer": "11"
+    },
+    {
+      "title": "Addition et retenue",
+      "concept": "En binaire, 1 + 1 donne 10. Écris 0 et reporte 1 à gauche. C’est la retenue.",
+      "details": "Additionne les chiffres de droite à gauche. Ajoute chaque retenue à la colonne suivante.",
+      "expert": "Plusieurs retenues peuvent se suivre. Laisse les dernières lampes se stabiliser avant de lire la somme.",
+      "question": "Écris 0111 + 0001 avec quatre chiffres binaires.",
+      "hint": "Commence par le 1 de droite. Reporte la retenue à chaque étape.",
+      "answer": "1000"
+    },
+    {
+      "title": "Horloge",
+      "concept": "Une horloge répète un signal. Le temps entre deux allumages est sa période.",
+      "details": "Observe deux cycles à l’oscilloscope. Compte le temps allumé puis éteint.",
+      "expert": "Divise le temps allumé par la période pour trouver la part active du cycle. À vitesse normale, 16 ticks de jeu durent 0,8 s.",
+      "question": "Le signal reste allumé 2 ticks et éteint 6 ticks. Quel pourcentage du temps est-il allumé ? Écris le nombre seul.",
+      "hint": "Calcule 2 sur 8, puis multiplie par 100.",
+      "answer": "25"
+    },
+    {
+      "title": "Registres et mémoire",
+      "concept": "Un registre garde une valeur dans le processeur. Une adresse indique où retrouver une valeur en mémoire.",
+      "details": "Dans le CPU simulé, écris une valeur avec STORE. Change le registre, puis relis la même adresse avec LOAD.",
+      "expert": "Chaque bit d’adresse double le nombre de cases. Avec 5 bits, tu peux choisir une case parmi 32.",
+      "question": "La ROM contient 32 mots numérotés à partir de 0. Quelle est la dernière adresse ?",
+      "hint": "La première ligne porte le numéro 0.",
+      "answer": "31"
+    },
+    {
+      "title": "Architecture et assembleur",
+      "concept": "Le processeur (CPU) suit des instructions. L’assembleur traduit chaque instruction en bits.",
+      "details": "Avance étape par étape dans la démo du CPU. Compare les registres avant et après ADD, l’instruction qui additionne.",
+      "expert": "Une instruction peut prendre plusieurs coups d’horloge. Observe le signal de fin pour savoir quand lire le résultat.",
+      "question": "ADD additionne 10 et 5. Quel nombre obtiens-tu ?",
+      "hint": "Additionne les deux valeurs en base 10.",
+      "answer": "15"
+    },
+    {
+      "title": "Transmission et périphériques",
+      "concept": "Une machine doit recevoir tous les bits avant de lire un nombre.",
+      "details": "Surveille les fils du bus et le signal d’écriture. Les bits doivent rester stables pendant la lecture.",
+      "expert": "Le fil le plus lent fixe le premier moment de lecture possible. Retarde les fils plus rapides pour les aligner.",
+      "question": "Un fil arrive en 3 ticks, l’autre en 5. Combien de ticks ajouter au premier ?",
+      "hint": "Calcule la différence entre les deux délais.",
+      "answer": "2"
+    },
+    {
+      "title": "Front montant ou descendant",
+      "concept": "Le passage de 0 à 1 est un front montant. Le retour de 1 à 0 est un front descendant.",
+      "details": "Pose une sonde sur de la poudre. Allume puis éteins un levier relié au fil. Repère les deux changements sur la courbe.",
+      "expert": "Mesure la période entre deux montées de suite. S’il manque des mesures, le signal a pu changer entre les deux.",
+      "question": "Un signal s’allume tous les 8 ticks de jeu (GT). Quelle est sa période en GT ?",
+      "hint": "Compte les ticks entre deux allumages.",
+      "answer": "8"
+    },
+    {
+      "title": "Demi-additionneur",
+      "concept": "Un demi-additionneur additionne deux bits. Il a deux sorties, la somme et la retenue.",
+      "details": "Essaie 00, 01, 10 et 11 dans Circuit. Pour 1 + 1, le nombre binaire est 10. Les sorties affichent la somme 0 puis la retenue 1.",
+      "expert": "Pour additionner plusieurs colonnes, l’additionneur complet reçoit aussi la retenue de la colonne précédente.",
+      "question": "Pour 1 + 1, quelle valeur faut-il reporter à gauche ?",
+      "hint": "Lis la sortie de retenue, marquée C.",
+      "answer": "1"
+    },
+    {
+      "title": "Comparateur en soustraction",
+      "concept": "En mode soustraction, le comparateur retire de l’entrée arrière la force du côté le plus puissant.",
+      "details": "Clique droit pour allumer la petite torche avant. Envoie 12 par l’arrière et 5 par le côté.",
+      "expert": "La sortie ne descend jamais sous 0. En mode comparaison, la valeur arrière passe entière si elle atteint celle du côté le plus fort.",
+      "question": "Tu envoies 12 derrière et 5 sur le côté. Quelle puissance sort en mode soustraction ?",
+      "hint": "Retire 5 à 12.",
+      "answer": "7"
+    },
+    {
+      "title": "Perte de puissance",
+      "concept": "Le signal perd un niveau à chaque passage d’une poudre à la suivante.",
+      "details": "Aligne huit poudres. Alimente la première à 15. Mesure la dernière avec une sonde.",
+      "expert": "Un répéteur rétablit la puissance à 15 mais retarde le signal. Vérifie que les fils d’un bus arrivent ensemble.",
+      "question": "Si la première poudre reçoit 15, quelle puissance lis-tu sur la huitième ?",
+      "hint": "Entre la première et la huitième, compte sept passages.",
+      "answer": "8"
+    },
+    {
+      "title": "Multiplexeur",
+      "concept": "Un multiplexeur choisit quel signal transmettre. Avec S à 0, il laisse passer A. Avec S à 1, il laisse passer B.",
+      "details": "Simule (A ET NON S) OU (B ET S). Donne des valeurs différentes à A et B. Bascule S et observe la sortie.",
+      "expert": "Si les chemins ont des délais différents, la sortie peut changer brièvement. Attends que le signal se stabilise.",
+      "question": "Quand S vaut 1, quelle entrée passe en sortie ? Réponds A ou B.",
+      "hint": "Avec S à 1, la partie ET NON S vaut 0.",
+      "answer": "B"
+    },
+    {
+      "title": "Mémoire ROM",
+      "concept": "La ROM garde le programme. Une ligne contient un mot, une suite de bits. Son numéro est son adresse.",
+      "details": "Ouvre la ROM du processeur simulé. Parcours les adresses de 0 à 31. Repère les bits qui changent entre deux lignes.",
+      "expert": "Il faut 5 bits pour choisir parmi 32 adresses. Avec 16 bits par ligne, la ROM contient 512 bits.",
+      "question": "Une ROM a 32 lignes. La première porte le numéro 0. Quel numéro porte la dernière ?",
+      "hint": "Retire 1 au nombre de lignes.",
+      "answer": "31"
+    },
+    {
+      "title": "Débordement signé",
+      "concept": "Un nombre peut dépasser la place disponible. Sur 8 bits signés, ajouter 1 à 127 donne −128. C’est un débordement.",
+      "details": "Calcule 127 + 1 sur huit bits. Lis les mêmes fils avec puis sans signe.",
+      "expert": "Avec le codage en complément à deux, huit bits couvrent −128 à 127. La retenue seule ne suffit pas pour repérer un dépassement signé.",
+      "question": "Sur 8 bits signés, quel est le plus grand nombre positif ?",
+      "hint": "Le bit de gauche vaut 0. Additionne les sept autres poids.",
+      "answer": "127"
+    },
+    {
+      "title": "Isoler une panne",
+      "concept": "Pour trouver une panne, vérifie où le signal cesse de suivre l’entrée.",
+      "details": "Pose une sonde avant et après le répéteur. Actionne un levier. Vérifie le sens de la flèche et le temps entre les deux allumages.",
+      "expert": "Un signal de côté peut verrouiller le répéteur. Une impulsion très courte peut aussi passer entre deux mesures.",
+      "question": "Un répéteur attend 4 ticks de redstone (RT). Combien de ticks de jeu (GT) cela représente-t-il ?",
+      "hint": "Un RT vaut deux GT.",
+      "answer": "8"
+    }
+  ]
+}

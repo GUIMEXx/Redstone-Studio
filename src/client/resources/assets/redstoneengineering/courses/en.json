@@ -1,0 +1,149 @@
+{
+  "schema": 1,
+  "lessons": [
+    {
+      "title": "The repeater",
+      "concept": "When the input turns on, a repeater waits, then sends a full-strength signal (15).",
+      "details": "Line up a lever, three dust pieces, a repeater and a lamp. Point the arrow at the lamp. Right-click to change the delay.",
+      "expert": "Power the side with a second repeater facing the first. The first repeater locks and keeps its output steady.",
+      "question": "How many game ticks (GT) make 3 redstone ticks (RT)?",
+      "hint": "Count 2 GT per RT. At normal speed, 1 RT takes 0.1 s.",
+      "answer": "6"
+    },
+    {
+      "title": "Logic · XOR",
+      "concept": "XOR lights the lamp when exactly one of its two inputs is on.",
+      "details": "In the simulator, try 00, 01, 10 and 11. Compare XOR with OR. A 1 means on.",
+      "expert": "When you add two bits, XOR gives the sum and AND gives the carry.",
+      "question": "Both inputs are 1. What does XOR output?",
+      "hint": "Count the active inputs. Exactly one must be on for the result to be 1.",
+      "answer": "0"
+    },
+    {
+      "title": "Reading a bus",
+      "concept": "A bus is a group of wires. Each wire carries one bit, either 0 or 1.",
+      "details": "Place four levers in a row. From right to left, give them values of 1, 2, 4 and 8. Add the values of the levers that are on.",
+      "expert": "To include negative numbers on four bits, count the left lever as −8. This encoding is called two’s complement.",
+      "question": "What number does unsigned 1011 represent?",
+      "hint": "Add 8, 2 and 1.",
+      "answer": "11"
+    },
+    {
+      "title": "Carry",
+      "concept": "In binary, 1 + 1 gives 10. Write 0 and carry 1 to the left.",
+      "details": "Add from right to left. Include any carry in the next column.",
+      "expert": "A carry can travel through several columns. Wait for the last lamps to settle before reading the sum.",
+      "question": "Write 0111 + 0001 using four binary digits.",
+      "hint": "Start with the rightmost 1. Pass the carry along at each step.",
+      "answer": "1000"
+    },
+    {
+      "title": "Clock",
+      "concept": "A clock repeats a signal. The time between two starts is its period.",
+      "details": "Watch two cycles on the scope. Count the ticks spent on and off.",
+      "expert": "Divide the time on by the period to get the duty cycle. At normal speed, 16 game ticks take 0.8 s.",
+      "question": "A signal stays on for 2 ticks and off for 6. What percentage of the time is it on? Enter just the number.",
+      "hint": "Divide 2 by 8, then multiply by 100.",
+      "answer": "25"
+    },
+    {
+      "title": "Registers and memory",
+      "concept": "A register holds a value inside the processor. An address tells you where to find a value in memory.",
+      "details": "In the simulated CPU, use STORE to save a value. Change the register, then use LOAD to read the same address.",
+      "expert": "Each address bit doubles the number of slots. With 5 bits you can select one of 32 slots.",
+      "question": "A ROM holds 32 words numbered from 0. What is the last address?",
+      "hint": "The first row is number 0.",
+      "answer": "31"
+    },
+    {
+      "title": "Architecture and assembly",
+      "concept": "A processor (CPU) follows instructions. The assembler turns each instruction into bits.",
+      "details": "Step through the CPU demo. Compare the registers before and after ADD, the instruction that adds two values.",
+      "expert": "One instruction may take several clock pulses. Watch the completion signal to know when to read the result.",
+      "question": "ADD combines 10 and 5. What number do you get?",
+      "hint": "Add the two values in decimal.",
+      "answer": "15"
+    },
+    {
+      "title": "Communication and devices",
+      "concept": "A machine needs all the bits before it can read a number.",
+      "details": "Watch the bus wires and the write signal. The bits must stay steady while the machine reads them.",
+      "expert": "The slowest wire determines the earliest safe reading. Delay faster wires to bring them into sync.",
+      "question": "One wire takes 3 ticks and the other takes 5. How many ticks should you add to the first?",
+      "hint": "Find the difference between the two delays.",
+      "answer": "2"
+    },
+    {
+      "title": "Rising and falling edges",
+      "concept": "A change from 0 to 1 is a rising edge. A change back to 0 is a falling edge.",
+      "details": "Place a probe on dust. Turn a connected lever on and off. Find both changes on the graph.",
+      "expert": "Measure a period between consecutive rises. If readings are missing, the signal may have changed during the gap.",
+      "question": "A signal turns on every 8 game ticks (GT). What is its period in GT?",
+      "hint": "Count the ticks between starts.",
+      "answer": "8"
+    },
+    {
+      "title": "Half adder",
+      "concept": "A half adder adds two bits. It has two outputs, sum and carry.",
+      "details": "Try 00, 01, 10 and 11 in Circuit. For 1 + 1 the binary number is 10. The outputs show sum 0 first, then carry 1.",
+      "expert": "A full adder also takes the carry from the previous column so you can add longer numbers.",
+      "question": "For 1 + 1, what value carries to the left?",
+      "hint": "Read the carry output, marked C.",
+      "answer": "1"
+    },
+    {
+      "title": "Subtracting comparator",
+      "concept": "In subtraction mode, a comparator subtracts the stronger side signal from the rear input.",
+      "details": "Right-click to light the small front torch. Send strength 12 into the back and 5 into the side.",
+      "expert": "Output never drops below 0. In comparison mode, the full rear signal passes if it matches or beats the stronger side.",
+      "question": "The rear signal is 12 and the side signal is 5. What comes out in subtraction mode?",
+      "hint": "Subtract 5 from 12.",
+      "answer": "7"
+    },
+    {
+      "title": "Signal loss",
+      "concept": "Signal strength drops by one between each pair of dust pieces.",
+      "details": "Place eight dust pieces in a row. Start the first at 15. Use a probe to read the last.",
+      "expert": "A repeater restores strength to 15 but adds a delay. Check that the bus lines still arrive together.",
+      "question": "If the first dust reads 15, what strength does the eighth read?",
+      "hint": "There are seven steps from the first to the eighth.",
+      "answer": "8"
+    },
+    {
+      "title": "Multiplexer",
+      "concept": "A multiplexer chooses which signal gets through. S at 0 selects A. S at 1 selects B.",
+      "details": "Simulate (A AND NOT S) OR (B AND S). Give A and B different values. Switch S and watch the output.",
+      "expert": "Paths with different delays may cause a brief pulse. Wait for the output to settle.",
+      "question": "When S is 1, which input reaches the output? Enter A or B.",
+      "hint": "With S at 1, the AND NOT S part gives 0.",
+      "answer": "B"
+    },
+    {
+      "title": "Read-only memory",
+      "concept": "ROM stores a program. Each row holds a word, a group of bits. The row number is its address.",
+      "details": "Open the simulated processor’s ROM. Browse addresses 0 to 31. Find the bits that change between rows.",
+      "expert": "Choosing one of 32 addresses takes 5 bits. With 16 bits per row, this ROM holds 512 bits.",
+      "question": "A ROM has 32 rows starting at 0. What is the last row number?",
+      "hint": "Subtract 1 from the row count.",
+      "answer": "31"
+    },
+    {
+      "title": "Signed overflow",
+      "concept": "A number can outgrow the space available. On 8 signed bits, adding 1 to 127 gives −128. This is overflow.",
+      "details": "Calculate 127 + 1 using eight bits. Read the wires as signed, then unsigned.",
+      "expert": "With two’s complement, eight bits cover −128 to 127. A carry alone does not reliably flag signed overflow.",
+      "question": "What is the largest positive number that fits in 8 signed bits?",
+      "hint": "Keep the leftmost bit at 0. Add up the other seven weights.",
+      "answer": "127"
+    },
+    {
+      "title": "Find a fault",
+      "concept": "To find a fault, look for the point where the signal stops following the input.",
+      "details": "Place probes before and after the repeater. Flip a lever. Check the arrow direction and the time between the two rises.",
+      "expert": "A side input can lock the repeater. A short pulse can also fall between readings.",
+      "question": "A repeater waits 4 redstone ticks (RT). How many game ticks (GT) is that?",
+      "hint": "One RT takes two GT.",
+      "answer": "8"
+    }
+  ]
+}

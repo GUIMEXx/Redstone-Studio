@@ -1,0 +1,12 @@
+{
+  "required": true,
+  "package": "fr.guimex.redstoneengineering.client.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": [
+    "ShortcutKeyboardMixin",
+    "ShortcutMouseMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}
