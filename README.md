@@ -1,12 +1,14 @@
-# Redstone Studio · 0.9.17 beta
+# Redstone Studio · 0.9.18 beta
 
 [English below](#english) · Minecraft Java 26.3 · Java 25 · Fabric Loader 0.20.1 · Fabric API 0.170.0+26.3
+
+[Téléchargements / Downloads](https://github.com/GUIMEXx/Redstone-Studio/releases) · [Notes de version / Release notes](docs/releases/0.9.18.md)
 
 ## Français
 
 Redstone Studio est un atelier pour construire et étudier des circuits dans Minecraft. En créatif solo, ouvre l’atelier avec **F7**. Pour commencer, trace deux pistes de bus et observe si alimenter un seul fil perturbe son voisin. Tu peux aussi explorer AutoDust, les sondes et la programmation de ROM.
 
-**Bêta expérimentale.** Utilise un monde jetable. Le test client de la ROM miroir a signalé un arrêt avant aperçu à l’adresse 512. La cause reste à isoler. La prise en charge complète du multijoueur et la stabilité de la migration ne sont pas établies.
+**Bêta expérimentale.** Utilise un monde jetable. La prise en charge complète du multijoueur et la stabilité de la migration ne sont pas établies.
 
 Pour contribuer, commence par la [feuille de route](ROADMAP.md) et les [conditions de contribution](CONTRIBUTING.md). Un rapport reproductible avec le résultat attendu et le résultat observé est utile même sans correctif.
 
@@ -14,7 +16,7 @@ Pour contribuer, commence par la [feuille de route](ROADMAP.md) et les [conditio
 
 Redstone Studio is a Minecraft workshop for building and studying redstone circuits. Press **F7** in a disposable single-player creative world. Try routing two parallel lines and checking whether powering one affects the other. The workshop also includes AutoDust, probes and ROM programming.
 
-**Experimental beta.** A client test stopped before previewing a mirrored ROM write at address 512. The cause is under investigation. Multiplayer and migration are not fully qualified. Please report reproducible bugs, including expected and observed behavior, or help with the [roadmap](ROADMAP.md). Read the [contribution terms](CONTRIBUTING.md) before submitting code.
+**Experimental beta.** Multiplayer and migration are not fully qualified. Please report reproducible bugs, including expected and observed behavior, or help with the [roadmap](ROADMAP.md). Read the [contribution terms](CONTRIBUTING.md) before submitting code.
 
 ## Développement / Development
 

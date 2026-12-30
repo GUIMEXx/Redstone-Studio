@@ -1,4 +1,4 @@
-# Redstone Studio 0.9.17 · Player checklist / Carnet de tests
+# Redstone Studio 0.9.18 · Player checklist / Carnet de tests
 
 [Instructions / Consignes](TEST-PLAN.md) · [CSV](SCENARIOS.csv) · [Offline tracker / Suivi hors ligne](Player-Tests.html)
 
@@ -8,11 +8,11 @@ Use disposable copies only. Unverified expectations, not test results. / Utilise
 
 Priority / Priorité
 
-**EN** · Install one 0.9.17 JAR and compatible Fabric API in a fresh Minecraft Java 26.3 Fabric profile with Java 25. Open a private creative flat world. Press F7 then Esc.
+**EN** · Install one 0.9.18 JAR and compatible Fabric API in a fresh Minecraft Java 26.3 Fabric profile with Java 25. Open a private creative flat world. Press F7 then Esc.
 
 **Expected** · Workshop opens once, play resumes, Multikey appears in the creative Redstone tab. No crash.
 
-**FR** · Dans un profil neuf Minecraft Java 26.3 avec Java 25 et Fabric, installe Fabric API compatible et une seule copie du JAR 0.9.17. Ouvre un monde plat créatif privé. Appuie sur F7 puis Échap.
+**FR** · Dans un profil neuf Minecraft Java 26.3 avec Java 25 et Fabric, installe Fabric API compatible et une seule copie du JAR 0.9.18. Ouvre un monde plat créatif privé. Appuie sur F7 puis Échap.
 
 **Attendu** · L’atelier s’ouvre une seule fois, le jeu reprend, la Multiclé est dans l’onglet Redstone du créatif. Aucun plantage.
 
