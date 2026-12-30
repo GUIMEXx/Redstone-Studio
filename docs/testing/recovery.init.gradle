@@ -1,0 +1,25 @@
+// Opt-in only. Keep the project's normal GameTest entry points unchanged.
+gradle.projectsEvaluated {
+    def p = gradle.rootProject
+    def phase = p.findProperty('phase13')
+    assert phase in ['seed','recover','verify']
+    def id = p.findProperty('case13')
+    assert id ==~ /[a-zA-Z0-9_-]+/
+    def root = p.file(".gradle/recovery/$id")
+    def resources = new File(root,'resources')
+    resources.mkdirs()
+    def json = new groovy.json.JsonSlurper().parse(p.file('src/gametest/resources/fabric.mod.json'))
+    def single = ['fr.guimex.redstoneengineering.builder.RestartRecoveryJourney']
+    json.entrypoints['fabric-client-gametest'] = single
+    new File(resources,'fabric.mod.json').text = groovy.json.JsonOutput.toJson(json)
+    p.sourceSets.gametest.resources.setSrcDirs([resources])
+    p.tasks.named('runClientGameTest').configure {
+        systemProperty 'recovery.phase', phase
+        systemProperty 'recovery.root', root.absolutePath
+        doFirst {
+            def built = new groovy.json.JsonSlurper().parse(p.file('build/resources/gametest/fabric.mod.json'))
+            assert built.entrypoints['fabric-client-gametest'] == single
+            println "Only: $single ($phase)"
+        }
+    }
+}

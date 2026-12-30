@@ -1,0 +1,26 @@
+Only: [fr.guimex.redstoneengineering.builder.RestartRecoveryJourney] (seed)
+[22:59:03] PROOF phase=seed pid=16572
+[22:59:09] PROOF before A=Block{minecraft:red_wool} B=Block{minecraft:yellow_wool} sentinel=Block{minecraft:diamond_block} undo=false
+[22:59:10] PROOF clean A=Block{minecraft:blue_wool} B=Block{minecraft:blue_wool} sentinel=Block{minecraft:diamond_block} undo=true
+[22:59:10] PROOF partial A=Block{minecraft:blue_wool} B=Block{minecraft:yellow_wool} sentinel=Block{minecraft:diamond_block} undo=true
+[22:59:10] PROOF batch cells=11111111111111110000 written=16 pending=0 complete=false
+BUILD SUCCESSFUL in 28s
+Only: [fr.guimex.redstoneengineering.builder.RestartRecoveryJourney] (recover)
+[23:00:10] PROOF phase=recover pid=14988
+[23:00:14] PROOF clean-reload A=Block{minecraft:blue_wool} B=Block{minecraft:blue_wool} sentinel=Block{minecraft:diamond_block} undo=false
+[23:00:14] PROOF clean-restored A=Block{minecraft:red_wool} B=Block{minecraft:yellow_wool} sentinel=Block{minecraft:diamond_block} undo=true
+[23:00:17] PROOF unrecorded refused=Bloc modifié · 0, 151, 0 A=Block{minecraft:blue_wool} B=Block{minecraft:yellow_wool} sentinel=Block{minecraft:diamond_block} undo=false
+[23:00:19] PROOF manual refused=Bloc modifié · 0, 151, 0 A=Block{minecraft:emerald_block} B=Block{minecraft:yellow_wool} sentinel=Block{minecraft:diamond_block} undo=false
+[23:00:22] PROOF reload A=Block{minecraft:blue_wool} B=Block{minecraft:yellow_wool} sentinel=Block{minecraft:diamond_block} undo=false
+[23:00:22] PROOF reload cells=11111111111111110000 written=16 pending=0 complete=false
+[23:00:22] PROOF restored A=Block{minecraft:red_wool} B=Block{minecraft:yellow_wool} sentinel=Block{minecraft:diamond_block} undo=true
+[23:00:22] PROOF STOPPED resume=true undo=true RESTORE_PREVIEW rows=16
+[23:00:22] PROOF restored cells=00000000000000000000 written=0 pending=0 complete=true
+[23:00:25] PROOF other-world no backup or ROM A=Block{minecraft:red_wool} B=Block{minecraft:yellow_wool} sentinel=Block{minecraft:diamond_block} undo=false
+BUILD SUCCESSFUL in 35s
+Only: [fr.guimex.redstoneengineering.builder.RestartRecoveryJourney] (verify)
+[23:00:58] PROOF phase=verify pid=25864
+[23:01:03] PROOF second-reload A=Block{minecraft:red_wool} B=Block{minecraft:yellow_wool} sentinel=Block{minecraft:diamond_block} undo=false
+[23:01:03] PROOF second-reload cells=00000000000000000000 written=0 pending=0 complete=true
+[23:01:03] PROOF no replay zone=La zone est déjà à l’identique. ROM=empty
+BUILD SUCCESSFUL in 25s
