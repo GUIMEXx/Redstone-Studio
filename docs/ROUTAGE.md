@@ -1,0 +1,42 @@
+# Stratégies de routage du bus
+
+Dans **F7 → Bâtir → Routage et bus → Bus → Réglages avancés**, cliquer sur **Mode** pour passer au choix suivant. Le changement invalide l’aperçu. **Auto** reste le mode initial. **Sync**, **Passage imposé** et **Côté imposé** restent disponibles. Le bouton **Aligner les délais** est indépendant des six stratégies.
+
+## Comment les candidats sont comparés
+
+Le serveur compare les plans terminés après insertion des répéteurs et éventuelle compensation. Un échec de calcul est écarté dès qu’il existe un plan complet. Parmi les plans complets, le plus petit nombre de risques de contact détectés passe avant les critères du tableau. Les contrôles des supports, des raccordements, de l’aperçu et du monde restent en vigueur. Si la variante X ou Z préférée échoue lors de la préparation des blocs, le serveur essaie l’autre plan complet disponible. Une proposition à risque reste soumise à la confirmation historique. Le classement ne simule pas toute la physique électrique.
+
+Chaque colonne de critères se lit de gauche à droite. Une égalité sur un critère fait passer au suivant. Les valeurs sont à minimiser.
+
+| Français / English | Critères successifs |
+|---|---|
+| Rapide / Fast | D, L, R, V |
+| Court / Short | L, D, R, V |
+| Compact / Compact | E, L, D, V, R |
+| Économe / Economy | C, D, L, R, V |
+| Ordonné / Ordered | V, G, L, D, R |
+| Équilibré / Balanced | 8D + 2L + 3V + E + C + G, puis D, L, R, V |
+
+- **D** est le maximum des sommes de crans des répéteurs de chaque ligne, en RT. Si les délais sont alignés, c’est le délai commun estimé. Une ligne longue de faible délai peut gagner en Rapide, même avec plus de 100 cases supplémentaires.
+- **L** est la somme des nombres de positions de signal, extrémités comprises, sur les trajets logiques. La source commune de deux trajets apparaît dans les deux longueurs.
+- **R** compte les répéteurs prévus. **V** compte chaque changement du vecteur de déplacement en trois dimensions sur une ligne.
+- **E** additionne les surfaces des enveloppes par tranche. L’axe longitudinal est celui du plus grand déplacement horizontal de la première ligne, X à égalité. Pour chaque coordonnée longitudinale visitée, la largeur vaut 1 + l’écart latéral maximal et la hauteur vaut 2 + l’écart vertical maximal, support compris. On additionne largeur × hauteur, vides intérieurs inclus. Cela pénalise un détour large localement, même si les extrémités imposent la même boîte globale.
+- **G** additionne les écarts latéraux et verticaux de chaque tranche, soit largeur + hauteur − 3. À nombre de virages égal, une dispersion moins importante gagne en Ordonné.
+- **C** compte une unité pour une nouvelle poudre, trois pour un nouveau répéteur et une pour un support créé ou remplacé. Une poudre ou un support conservé coûte zéro. Une cellule commune n’est facturée qu’une fois. Ces poids expriment une préférence de construction, sans conversion en ingrédients de fabrication. Tous les matériaux de support ont le même poids.
+- L’indice Équilibré valorise un RT comme quatre positions de trajet, puis tient compte de l’espace, du regroupement, des ressources et des virages. Les coefficients sont des choix de conception, sans étalonnage sur un serveur particulier.
+
+À égalité complète, le nombre de lignes, leurs indices, leurs longueurs, les coordonnées dans l’ordre naturel de BlockPos, les crans et enfin le libellé interne du plan départagent les candidats. L’ordre de présentation n’intervient pas.
+
+## Étendue de la recherche
+
+Le classement s’applique aux variantes X/Z et aux coudes comparés pour les ports décalés. La première recherche utilise les pondérations du mode choisi. Pour diversifier les résultats, la seconde recherche générale privilégie la longueur pour Rapide et Ordonné, et limite les virages pour les quatre autres stratégies. Elle conserve la priorité Z. Les critères de choix final restent ceux du joueur. Les modes historiques conservent leurs scores propres.
+
+Les générateurs spécialisés peuvent encore retourner leur première solution valide. Des ports imposés, un axe prioritaire ou une ligne déjà directe peuvent limiter les variantes comparées. La recherche pondérée mémorise un meilleur coût par position, pas toutes les directions d’arrivée et puissances possibles. Elle est bornée et ne garantit aucun optimum global.
+
+Les limites restent de 32 bits et 8 192 cellules. Une recherche dispose initialement de 65 000 expansions, avec des tranches de 1 200 et un plafond cumulé de 156 000 dans le calcul fractionné. Un calcul limité ne démontre pas l’impossibilité du trajet. Un candidat complet déjà disponible peut rester utilisable. La pose et les générateurs 3D sont inchangés.
+
+## Vérification
+
+- JUnit sous Windows avec Java 25 — `.\gradlew.bat test --tests "*builder.*Bus*Test" --tests "*builder.*Route*Test"`.
+- Le GameTest client `RouteSelectionJourney` parcourt les menus français et anglais. Sur un monde jetable, il demande les six modes au serveur intégré, mesure le premier front en ticks de jeu et vérifie l’extinction. La suite graphique utilise un répertoire temporaire que Gradle nettoie au lancement. Sauvegarder les captures utiles avant de la relancer.
+- Le montage `RouteFixture` propose deux couloirs en pierre de A (−19, 200, 0) à B (19, 200, 0), sans création de supports ni marches. Le couloir de 45 positions impose trois relais et celui de 47 positions en demande deux. Ne pas généraliser ces chiffres à d’autres géométries.

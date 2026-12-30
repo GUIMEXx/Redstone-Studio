@@ -373,6 +373,9 @@ final class BusSettings {
                 case AUTO -> "Auto";
                 case FIXED -> tr("Côté imposé","Fixed side");
                 case FAST -> tr("Rapide","Fast");
+                case SHORT -> tr("Court","Short");
+                case ORDERED -> tr("Ordonné","Ordered");
+                case BALANCED -> tr("Équilibré","Balanced");
                 case ECONOMY -> tr("Économe","Economy");
                 case COMPACT -> "Compact";
                 case MANUAL -> tr("Passage imposé","Manual waypoint");

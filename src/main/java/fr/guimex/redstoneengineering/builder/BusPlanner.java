@@ -21,7 +21,14 @@ public final class BusPlanner {
         return (int)Math.min(MAX_BITS,MAX_CELLS/minimumCells(a,b));
     }
     public enum Layout { RIGHT, UP, DOWN, EAST, WEST, SOUTH, NORTH, MATRIX }
-    public enum Mode { AUTO, COMPACT, FAST, ECONOMY, SYNC, MANUAL, FIXED }
+    public enum Mode { AUTO, COMPACT, FAST, ECONOMY, SYNC, MANUAL, FIXED, SHORT, ORDERED, BALANCED;
+        boolean ranked() {
+            return switch (this) {
+                case FAST, SHORT, COMPACT, ECONOMY, ORDERED, BALANCED -> true;
+                default -> false;
+            };
+        }
+    }
     public enum Material { WOOL, CONCRETE, GLASS }
     public record Finish(Material material,@NonNull DyeColor color) {}
     public record Config(int width,int limit,Layout start,Layout end,int pitch,int columns,
@@ -95,6 +102,10 @@ public final class BusPlanner {
         default boolean relayAllowed(BlockPos pos) { return true; }
         default boolean glass(BlockPos pos) { return false; }
         default int risks(BlockPos p,int bit) { return 0; }
+        default void limitReached() {}
+        default int resources(Line line,int i) {
+            return (line.delays.containsKey(i)?3:1)+(cost(line.path.get(i),line.bit)>0?1:0);
+        }
         default boolean previewCoupling() { return false; }
     }
     record Line(int bit,List<BlockPos> path,Map<Integer,Integer> delays) {
@@ -130,6 +141,7 @@ public final class BusPlanner {
     }
 
     private final Config config;
+    private final Mode guide;
     private final Space space;
     private final Set<BlockPos> occupied=new HashSet<>(), headroom=new HashSet<>();
     private final Map<BlockPos,Integer> ports=new HashMap<>();
@@ -146,10 +158,25 @@ public final class BusPlanner {
     }
 
     private BusPlanner(Config config,Space space,boolean zFirst,boolean flat) {
+        this(config,space,zFirst,flat,config.mode);
+    }
+
+    private BusPlanner(Config config,Space space,boolean zFirst,boolean flat,Mode guide) {
+        this.guide=guide;
         this.flat=flat;
         this.config=config;
         this.space=space;
         this.zFirst=zFirst;
+    }
+
+    // Diversifier le second essai sans modifier les contraintes ni le mode de classement.
+    static BusPlanner alternate(Config config,Space space) {
+        var guide=switch(config.mode) {
+            case SHORT, COMPACT, ECONOMY, BALANCED -> Mode.FAST;
+            case FAST, ORDERED -> Mode.SHORT;
+            default -> config.mode;
+        };
+        return new BusPlanner(config,space,true,false,guide);
     }
 
     static BlockPos port(BlockPos origin,Layout layout,int bit,Config cfg,Direction right) {
@@ -218,6 +245,10 @@ public final class BusPlanner {
             for (int bend:new int[]{-9,9,0,7}) for (int side:new int[]{1,-1}) {
                 var route=new BusPlanner(config,space,zFirst).elbow(from,to,side,bend);
                 if (!route.valid()) continue;
+                if (config.mode.ranked()) {
+                    best=best==null?route:RouteSelection.choose(best,route,config.mode,space);
+                    continue;
+                }
                 long cost=compactCost(route);
                 if (cost<bestCost) {
                     best=route;
@@ -247,7 +278,7 @@ public final class BusPlanner {
         var first=plan.lines.getFirst().path;
         boolean x=right(first.getFirst(),first.getLast()).getAxis()==Direction.Axis.Z;
         for (var line:plan.lines) {
-            cost+=line.path.size()*8L+line.ticks()*(config.mode==Mode.FAST?100:10);
+            cost+=line.path.size()*8L+line.ticks()*10L;
             for (var p:line.path) {
                 slices.computeIfAbsent(x?p.getX():p.getZ(),_->new IntSummaryStatistics()).accept(x?p.getZ():p.getX());
                 cost+=space.risks(p,line.bit)*100000L;
@@ -812,7 +843,7 @@ public final class BusPlanner {
     // Seule la frontière A* survit au tick. À la reprise, les chemins sont revérifiés
     // dans le monde courant avant la création de l'aperçu.
     private record Key(BlockPos start,BlockPos end,int bit,boolean branch,boolean zFirst,boolean flat,
-                       boolean coupling,int budget) {}
+                       boolean coupling,int budget,Mode guide) {}
     private static final class Frontier {
         final Key key;
         PriorityQueue<Node> queue=new PriorityQueue<>(Comparator.comparingInt((Node n)->n.score()).thenComparingInt(n->n.distance()));
@@ -958,9 +989,10 @@ public final class BusPlanner {
         if (!entrance) return List.of();
         boolean stack=config.width>1 && config.start==config.end && (config.start==Layout.DOWN || config.start==Layout.UP);
         var slice=Slices.ACTIVE.get();
-        var key=new Key(start,end,bit,branch,zFirst,flat,space.previewCoupling(),budget);
+        var key=new Key(start,end,bit,branch,zFirst,flat,space.previewCoupling(),budget,guide);
         var frontier=slice==null?new Frontier(key):slice.resume(key);
         budget-=frontier.used;
+        if (frontier.path!=null && frontier.path.isEmpty() && budget<=0) space.limitReached();
         if (frontier.path!=null)
             return reusable(frontier.path,bit,branch)?new ArrayList<>(frontier.path):List.of();
         var queue=frontier.queue;
@@ -995,21 +1027,31 @@ public final class BusPlanner {
                 if (dy!=0) {
                     var air=(dy>0?p:q).above();
                     if (occupied.contains(air) || occupied.contains(air.above()) || !space.clear(air)) continue;
-                    cost+=config.mode==Mode.COMPACT?6:2;
+                    cost+=guide==Mode.COMPACT?6:guide==Mode.SHORT?0:2;
                 }
                 int support=space.cost(q,bit);
                 if (support<0) continue;
-                if (support>0) cost+=config.mode==Mode.ECONOMY?12:config.mode==Mode.COMPACT?0:1;
+                if (support>0) cost+=switch(guide) {
+                    case ECONOMY -> 12;
+                    case COMPACT, SHORT -> 0;
+                    default -> 1;
+                };
                 if (support==2) cost+=30;
                 // En dernier recours, préférer un détour aux branchements supplémentaires.
                 cost+=space.risks(q,bit)*120;
                 if (node.parent!=null && !p.subtract(node.parent.p).equals(q.subtract(p)))
-                    cost+=config.mode==Mode.FAST?8:1;
+                    cost+=switch(guide) {
+                        case ORDERED -> 14;
+                        case FAST -> 8;
+                        case BALANCED -> 3;
+                        case SHORT -> 0;
+                        default -> 1;
+                    };
                 if (cost>=best.getOrDefault(q,Integer.MAX_VALUE)) continue;
                 best.put(q,cost);
                 int left=distance(q,end);
-                int estimate=left*(budget<32000?16:12);
-                if (stack) {
+                int estimate=left*(guide==Mode.SHORT || guide==Mode.FAST?10:budget<32000?16:12);
+                if (stack && guide!=Mode.SHORT) {
                     // Garder les étages proches de leurs deux ports sans interdire de détour.
                     int height=Math.abs(q.getY()-end.getY());
                     estimate=left*21+height*12;
@@ -1017,6 +1059,7 @@ public final class BusPlanner {
                 queue.add(new Node(q,cost,cost+estimate,left,node));
             }
         }
+        if (budget<=0) space.limitReached();
         frontier.finish(List.of());
         return List.of();
     }

@@ -19,7 +19,19 @@ final class BusWorld implements BusPlanner.Space {
     private Set<BlockPos> surveyed=Set.of();
     private final Map<BlockPos,Integer> costs=new HashMap<>();
     private int currentBit=-1;
-    private boolean unloaded, relaxed, coupling;
+    private boolean unloaded, relaxed, coupling, limited;
+    @Override public void limitReached() { limited=true; }
+
+    @Override public int resources(BusPlanner.Line line,int i) {
+        var p=Objects.requireNonNull(line.path().get(i));
+        var level=player.level();
+        if (level.getBlockState(p).is(Blocks.REDSTONE_WIRE)) return 0;
+        var support=level.getBlockState(p.below());
+        var style=config.finish(line.bit());
+        var desired=line.needsGlass(i)?Blocks.STAINED_GLASS.pick(style.color()).defaultBlockState():block(style);
+        boolean create=support.isAir() || config.replace()!=null && support==block(config.replace()) && support!=desired;
+        return (create?1:0)+(line.delays().containsKey(i)?3:1);
+    }
     @Override public boolean previewCoupling() { return coupling; }
     BlockPos blockedAt() { return blocker!=null?blocker:obstruction; }
     private final Map<BlockPos,Integer> ends=new HashMap<>();
@@ -121,7 +133,7 @@ final class BusWorld implements BusPlanner.Space {
             currentBit=bit;
             costs.clear();
         }
-        if (costs.size()>90000) return -1;
+        if (costs.size()>90000) { limited=true; return -1; }
         return costs.computeIfAbsent(p,this::inspect);
     }
 
@@ -481,17 +493,27 @@ final class BusWorld implements BusPlanner.Space {
         var planner=new BusPlanner(config,this,priority==2);
         var plan=mapped?planner.mapped(from,to):planner.plan(a,b,via);
         String variants="";
+        BusPlanner.Plan alternative=null;
         // Une ligne droite sans contact, de longueur minimale, est identique sur les deux axes.
         boolean direct=plan.valid() && !config.split() && config.branch()==null && via==null
                 && a.getY()==b.getY() && (a.getX()==b.getX() || a.getZ()==b.getZ())
                 && config.start()==config.end() && !relaxed && risks.isEmpty()
                 && plan.lines().stream().mapToLong(line->line.path().size()).sum()==minimum;
         if (priority==0 && !mapped && !direct) {
-            var other=new BusPlanner(config,this,true).plan(a,b,via);
-            boolean takeZ=other.valid() && (!plan.valid() || score(other)<score(plan));
-            if (other.valid() && plan.valid() && score(other)!=score(plan))
-                variants="X "+score(plan)+" · Z "+score(other)+tr(" points de coût · "," cost points · ")+(takeZ?"Z. ":"X. ");
-            if (takeZ) plan=other;
+            var other=BusPlanner.alternate(config,this).plan(a,b,via);
+            if (config.mode().ranked()) {
+                var chosen=RouteSelection.choose(plan,other,config.mode(),this);
+                if (plan.valid() && other.valid() && !plan.equals(other)) {
+                    alternative=chosen==plan?other:plan;
+                    variants=chosen==plan?"X · ":"Z · ";
+                }
+                plan=chosen;
+            } else {
+                boolean takeZ=other.valid() && (!plan.valid() || score(other)<score(plan));
+                if (other.valid() && plan.valid() && score(other)!=score(plan))
+                    variants="X "+score(plan)+" · Z "+score(other)+tr(" points de coût · "," cost points · ")+(takeZ?"Z. ":"X. ");
+                if (takeZ) plan=other;
+            }
         }
         if (!plan.valid() && !BusPlanner.Slices.exhausted()
                 && (plan.reason().equals("path") || plan.reason().equals("contact") || plan.reason().equals("budget"))
@@ -500,6 +522,7 @@ final class BusWorld implements BusPlanner.Space {
             var fallback=new BusWorld(player,request,config);
             fallback.starts=starts;
             fallback.targets=targets;
+            fallback.limited=limited || plan.reason().equals("budget");
             fallback.relaxed=true;
             fallback.coupling=relaxed;
             var result=fallback.prepareSide();
@@ -508,7 +531,7 @@ final class BusWorld implements BusPlanner.Space {
             return result;
         }
         if (!plan.valid()) {
-            if (BusPlanner.Slices.exhausted())
+            if (limited || BusPlanner.Slices.exhausted())
                 return fail("Bit "+plan.failed()+tr(" · Calcul limité. Place un passage près de l’obstacle ou sépare les fils.",
                         " · Search limit. Add a waypoint near the obstacle or split the wires."));
             if (config.width()>1 && config.supports() && !plan.reason().equals("budget")) {
@@ -529,6 +552,16 @@ final class BusWorld implements BusPlanner.Space {
             return fail(problem(plan));
         }
         blocker=obstruction=null;
+        var selected=previewPlan(plan,variants);
+        // Une géométrie valide peut encore échouer sur le verre ou un support réel.
+        if (alternative!=null && selected.edits().isEmpty()) {
+            var second=previewPlan(alternative,tr("Autre variante · ","Alternate route · "));
+            if (!second.edits().isEmpty()) return second;
+        }
+        return selected;
+    }
+
+    private Result previewPlan(BusPlanner.Plan plan,String variants) {
         var contacts=new LinkedHashSet<BuilderServer.Contact>();
         var connections=new LinkedHashSet<BlockPos>();
         if (coupling) {
@@ -619,7 +652,7 @@ final class BusWorld implements BusPlanner.Space {
                 +tr(" relais · "," repeaters · ")+low+(low==high?"":"–"+high)+" RT"
                 +tr(" estimés · entrée min. "," estimated · min input ")+weakest+tr(" (éteint = hypothèse 15). "," (off assumes 15). ");
         if ("interleaved".equals(plan.reason())) report=tr("Escalier imbriqué · ","Interleaved stairs · ")+report;
-        if (pins.reverse()) report=tr("B inversé · ","B reversed · ")+report;
+        if (request.options().pins().reverse()) report=tr("B inversé · ","B reversed · ")+report;
         if (config.split()) report=(config.outlets().size()+1)+tr(" sorties · "," outputs · ")+report;
         if (glassSteps>0) report=tr("Montée · verre auto × ","Climb · auto glass × ")+glassSteps+" · "+report;
         return new Result(List.copyOf(edits),report,Collections.unmodifiableMap(guard),List.copyOf(contacts),Set.copyOf(connections));
@@ -663,9 +696,7 @@ final class BusWorld implements BusPlanner.Space {
         int score=0;
         for (var line:plan.lines()) {
             for (var p:line.path()) score+=risks(p,line.bit())*10000;
-            score+=line.path().size()+line.ticks()*(config.mode()==BusPlanner.Mode.FAST?100:2);
-            if (config.mode()==BusPlanner.Mode.ECONOMY)
-                for(var p:line.path()) score+=cost(p,line.bit())*2;
+            score+=line.path().size()+line.ticks()*2;
         }
         return score;
     }
