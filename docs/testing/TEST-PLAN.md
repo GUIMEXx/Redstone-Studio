@@ -38,3 +38,40 @@
 | Annulation / Undo | RESTORE_PREVIEW → RESTORED, initial snapshot restored |
 
 RomWriter.advance → stationFor → RomStation.open → RomDetector.visibleCell. Without selectors the grid cannot be recognized, so execution stops before RomStation.require. With selectors, the normal owner, tick, grid and position checks apply. Only the mirrored portion of the client test was run via an isolated local entrypoint.
+
+## [#13](https://github.com/GUIMEXx/Redstone-Studio/issues/13) · Reprise après interruption / Interrupted edits
+
+2026-12-30 · 0.9.18 · `feca50f44d85169f631377e45b65133917ef4296` + [test](../../src/gametest/java/fr/guimex/redstoneengineering/builder/RestartRecoveryJourney.java) · Minecraft 26.3 · Java 25.0.5 · Fabric Loader 0.20.1 · Fabric API 0.170.0+26.3. [Extraits horodatés / Timestamped evidence](recovery-13.txt).
+
+**Réussi sur le périmètre ciblé.** Trois processus Minecraft distincts ont utilisé les mêmes données sauvegardées, recopiées dans des répertoires jetables. Le serveur a enregistré le monde entre deux écritures, avant la fin de l’opération. L’interruption est simulée et les redémarrages sont réels. La pile Annuler disparaît au redémarrage. La sauvegarde explicite de zone et le journal ROM permettent une restauration après confirmation.
+
+**Targeted checks passed.** Fresh JVMs reopened disposable copies of flushed checkpoints taken on the server thread. The zone test injects an interruption after A. The ROM test pauses the actual writer after one batch. Session undo resets on restart. Explicit zone backups and ROM history survive. No power loss, torn file, export or purge was tested. SAFE-03 and DAT-02 retain their separate manual status.
+
+`minecraft:overworld` · A (0,151,0) · B (1,151,0) · témoin / sentinel (−1,151,0) = `minecraft:diamond_block` throughout. Wool IDs below use `minecraft:<color>_wool`. All fixture blocks have no state properties. ROM (x = −2…2, y = 151, z = −4…−1), x first, `minecraft:stone` → `minecraft:glass` × 20.
+
+| Étape / Stage | A, B | Résultat observé / Observed |
+|---|---|---|
+| Initial | red, yellow | Undo unavailable |
+| Clean save → reload | blue, blue | 2/2 → restore both → red, yellow |
+| Before recording A → reload | blue, yellow | Bloc modifié · 0, 151, 0. No confirmation token |
+| Recorded → reload | blue, yellow | 1/2. ROM indices 0…15 match disk journal, 16/20 written, 0 pending. Resume and undo available |
+| Manual edit before recovery | emerald_block, yellow | Same conflict, emerald preserved |
+| Confirm restore | red, yellow | One zone block and exactly 16 ROM writes. 20 stone, 0 pending, journal complete |
+| Second reload | red, yellow | Zone already matches, no eligible ROM operation, 20 stone |
+| Independent world, same coordinates | red, yellow | No backup or ROM history |
+
+### Reproduire / Reproduce
+
+PowerShell · JDK 25 · session graphique / graphical session · [sélecteur / selector](recovery.init.gradle). Use a new case ID each time. Local checkpoints stay under `.gradle/recovery/`.
+
+```powershell
+$id = [guid]::NewGuid().ToString('N')
+try {
+    foreach ($phase in 'seed','recover','verify') {
+        .\gradlew.bat -I docs/testing/recovery.init.gradle "-Pcase13=$id" "-Pphase13=$phase" runClientGameTest
+        if ($LASTEXITCODE) { throw "Échec / Failure ($phase)" }
+    }
+} finally {
+    .\gradlew.bat processGametestResources
+}
+```

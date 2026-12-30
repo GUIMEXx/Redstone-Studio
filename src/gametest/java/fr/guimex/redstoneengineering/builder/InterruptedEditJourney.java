@@ -40,6 +40,10 @@ public final class InterruptedEditJourney implements FabricClientGameTest {
     /** Injecter une interruption entre deux écritures, après le contrôle global du lot.
      * Le simulateur n’expose aucun crochet de test dans le mod distribué. */
     static Result interruptAfterFirst(MinecraftServer s,Request undo) {
+        return interruptAfterFirst(s,undo,()->s.overworld().setBlockAndUpdate(B.above(),Blocks.TORCH.defaultBlockState()));
+    }
+
+    static Result interruptAfterFirst(MinecraftServer s,Request undo,Runnable afterWrite) {
         try {
             var field=BuilderServer.class.getDeclaredField("pending");
             field.setAccessible(true);
@@ -51,11 +55,11 @@ public final class InterruptedEditJourney implements FabricClientGameTest {
             edits.setAccessible(true);
             var list=(java.util.List<?>)edits.invoke(change);
             var first=(Edit)requireNonNull(list.getFirst());
-            check(first.pos().equals(A) && first.after().isAir(),"préfixe");
+            check(first.pos().equals(A) && (undo.tool()==Tool.COLOR || first.after().isAir()),"préfixe");
             field.set(null,null);
             var level=s.overworld();
             level.setBlockAndUpdate(A,first.after());
-            level.setBlockAndUpdate(B.above(),Blocks.TORCH.defaultBlockState());
+            afterWrite.run();
             var stop=BuilderServer.class.getDeclaredMethod("interrupted",net.minecraft.server.level.ServerLevel.class,
                     Request.class,java.util.List.class,change.getClass());
             stop.setAccessible(true);
