@@ -812,13 +812,20 @@ Solo / Solo
 
 Solo / Solo
 
-**EN** · J on dust, name CLK, move to output, disable, change signal, re-enable, hide/show with U and remove with Shift+J.
+**EN** · J on dust, name CLK, move to output, disable, change signal, re-enable, hide/show with U and remove with Shift+J. Embed a redstone block at (0,90,0) in a stone floor at Y=90. Turn off remote tracking and hidden readings. From (0.5,91,3.5), aim at the top and press J. Then cover the source with stone.
 
-**Expected** · No physical blocks. Disabling stops sampling and releases subscription.
+**Expected** · No physical blocks. Disabling stops sampling and releases subscription. The visible top reads 15. Once covered, the reading is unavailable, never 0.
 
-**FR** · Vise une poudre et appuie sur J. Nomme la sonde CLK, déplace-la vers la sortie, désactive-la puis change le signal. Réactive-la, masque par U, réaffiche et retire par Maj + J en visant la cible.
+**FR** · Vise une poudre et appuie sur J. Nomme la sonde CLK, déplace-la vers la sortie, désactive-la puis change le signal. Réactive-la, masque par U, réaffiche et retire par Maj + J en visant la cible. Sur un sol en pierre à Y=90, encastre un bloc de redstone en (0,90,0). Coupe le suivi à distance et la lecture à travers les blocs. Depuis (0.5,91,3.5), vise le dessus et appuie sur J. Couvre ensuite la source de pierre.
 
-**Attendu** · Une sonde sur CLK ne pose aucun bloc. Sa désactivation arrête l’acquisition et libère son abonnement.
+**Attendu** · Une sonde sur CLK ne pose aucun bloc. Sa désactivation arrête l’acquisition et libère son abonnement. Face visible, la sonde indique 15. Une fois la source masquée, la mesure devient indisponible, jamais 0.
+
+**[Issue #12](https://github.com/GUIMEXx/Redstone-Studio/issues/12) · 2026-12-30 · 0.9.17 beta · 8dc0e26 + local fix · 3 min 52 s**
+
+[RecessedProbeJourney](../../src/gametest/java/fr/guimex/redstoneengineering/client/instruments/RecessedProbeJourney.java) · Minecraft Java 26.3 · Fabric Loader 0.20.1 · Fabric API 0.170.0+26.3 · Java 25 · Windows.
+
+- **FR** · Régression automatisée ciblée réussie sur monde créatif jetable. Depuis (0.5, 92.62, 3.5) au niveau des yeux, le centre reste masqué. Face supérieure visible, mesure inconnue avant correction puis 15 après. Face opposée refusée, suivi initial autorisé sur face visible et refusé sous la pierre. Sans suivi, source couverte illisible, pierre sans signal à 0, source surélevée à 15. Le test vérifie la visée du client et échantillonne directement la session serveur. La touche J, le rendu des messages FR/EN et le parcours manuel complet restent à vérifier.
+- **EN** · Targeted regression passed in a disposable Creative world. From eye position (0.5, 92.62, 3.5), the center remains obstructed. The visible top changed from unknown to 15. The opposite face was rejected. Initial remote tracking succeeded on the visible face and failed under stone. With tracking off, the covered source was unreadable, unpowered stone read 0 and the raised source read 15. This checks client aim and server sampling directly. The J key, FR/EN message rendering and full manual checklist remain unverified.
 
 ## MES-03
 

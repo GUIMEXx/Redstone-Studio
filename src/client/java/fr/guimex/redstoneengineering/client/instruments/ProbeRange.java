@@ -84,7 +84,17 @@ final class ProbeRange {
             if (state.isAir()) { anchors.remove(pos);continue; }
             if (anchors.get(pos)!=state.getBlock()) {
                 anchors.remove(pos);
-                if (!session.visible(level,pos)) continue;
+                // Seule une sonde active fournit une face. Les ports CPU et trajets
+                // sans sonde conservent leur contrôle au centre du bloc.
+                net.minecraft.core.Direction face=null;
+                for (int i=0;i<session.pins.size();i++) {
+                    var pin=session.pins.get(i);
+                    if (!session.disabled[i] && pin.pos().equals(pos)) {
+                        face=pin.face();
+                        break;
+                    }
+                }
+                if (!session.visible(level,pos,face)) continue;
             }
             if (!next.contains(key) && next.size()>=LIMIT) {
                 overflow=true;anchors.remove(pos);continue;
