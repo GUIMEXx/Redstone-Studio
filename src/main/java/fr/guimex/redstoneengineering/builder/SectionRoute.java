@@ -47,7 +47,8 @@ final class SectionRoute implements Space {
         this.obstacles=List.copyOf(obstacles);
         var c=options.bus();
         config=new Config(c.width(),c.limit(),c.start(),c.end(),c.pitch(),c.columns(),c.mode(),true,c.stairs(),
-                true,c.base(),c.overrides(),c.branch(),null,false,List.of(),false,List.of(),c.minOutput(),c.copy());
+                true,c.base(),c.overrides(),c.branch(),null,false,List.of(),false,List.of(),c.minOutput(),c.copy(),
+                c.ascent(),c.descent());
     }
 
     public int capacity() { return LIMIT; }

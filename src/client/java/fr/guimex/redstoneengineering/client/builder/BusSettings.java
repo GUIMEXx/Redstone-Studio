@@ -24,6 +24,7 @@ import static fr.guimex.redstoneengineering.client.workbench.Panel.tr;
 final class BusSettings {
     private @NonNull Layout start=Layout.RIGHT,end=Layout.RIGHT;
     private @NonNull Mode mode=Mode.AUTO;
+    private @NonNull Vertical ascent=Vertical.AUTO,descent=Vertical.AUTO;
     private static final int LIMIT=BusPlanner.MAX_BITS;
     private int minOutput=1;
     private int width=2,pitch=2,columns=4,bit=-1;
@@ -60,6 +61,8 @@ final class BusSettings {
         mode=java.util.Objects.requireNonNull(cfg.mode());
         sync=cfg.sync();
         stairs=cfg.stairs();
+        ascent=Objects.requireNonNull(cfg.ascent());
+        descent=Objects.requireNonNull(cfg.descent());
         supports=cfg.supports();
         minOutput=cfg.minOutput();
         base=cfg.base();
@@ -72,6 +75,7 @@ final class BusSettings {
     }
 
     void auto() {
+        ascent=descent=Vertical.AUTO;
         start=end=Layout.RIGHT;
         mode=Mode.AUTO;
         pitch=2;
@@ -119,7 +123,8 @@ final class BusSettings {
 
     Config snapshot(int bits,boolean audit) {
         return new Config(bits==0?width:bits,LIMIT,start,end,pitch,columns,mode,sync,stairs,supports,
-                base,overrides,branch,replace,audit,bits==1?List.of():outlets,alternating,bits==1?List.of():sizes(),minOutput,branch==null?BusCopy.ALL:BusCopy.parse(copyText,independent));
+                base,overrides,branch,replace,audit,bits==1?List.of():outlets,alternating,bits==1?List.of():sizes(),minOutput,
+                branch==null?BusCopy.ALL:BusCopy.parse(copyText,independent),ascent,descent);
     }
     void width(int bits) { if (width!=bits) resetPorts(); width=bits; bit=-1; firstBit=0; pickingBit=false; }
     void resetBranch() { pickingOutputs=false;clearCopy();replace=null;outlets.clear();custom=null;showOutputs=alternating=false; }
@@ -383,6 +388,15 @@ final class BusSettings {
 
     boolean advanced() { return advanced; }
 
+    private String structure(Vertical style,boolean up) {
+        return switch(style) {
+            case AUTO -> tr("Automatique","Auto");
+            case STAIR -> tr("Escalier","Stairs");
+            case COMPACT -> tr("Escalier compact","Compact stairs");
+            case TOWER -> up?tr("Escalier en verre","Glass stairs"):tr("Spirale","Spiral");
+        };
+    }
+
     private void selectMode(Panel p,@NonNull Mode choice) {
         mode=choice;
         BuilderTools.refresh(p);
@@ -409,7 +423,7 @@ final class BusSettings {
             p.choices(sizes,5,false);
         }
         p.pair(tr("Empiler les bits","Stack bits"),()->{
-            resetPorts(); start=end=Layout.UP;pitch=2;stairs=true;mode=Mode.AUTO;BuilderTools.refresh(p);
+            resetPorts(); start=end=Layout.UP;pitch=2;stairs=true;mode=Mode.AUTO;ascent=descent=Vertical.AUTO;BuilderTools.refresh(p);
         },branch!=null?tr("Copie · B + C","Copy · B + C"):tr("Sorties · ","Outputs · ")+(1+outlets.size()),()->{
             if(branch!=null){p.message(tr("Retire C pour répartir les bits.","Clear C to split bits."));return;}
             showOutputs=!showOutputs;p.refresh();
@@ -425,6 +439,7 @@ final class BusSettings {
             pitch=2;
             sync=true;
             mode=Mode.AUTO;
+            ascent=descent=Vertical.AUTO;
             supports=true;
             stairs=true;
             resetBranch();
@@ -457,6 +472,10 @@ final class BusSettings {
             case MANUAL -> tr("Passage imposé","Manual waypoint");
             case SYNC -> "Sync";
         },()->{mode=next(mode);if(mode==Mode.SYNC)sync=true;BuilderTools.refresh(p);});
+        if (advanced && stairs) {
+            p.button(tr("Montée · ","Ascent · ")+structure(ascent,true),()->{ascent=next(ascent);BuilderTools.refresh(p);});
+            p.button(tr("Descente · ","Descent · ")+structure(descent,false),()->{descent=next(descent);BuilderTools.refresh(p);});
+        }
         p.pair(tr("Réinitialiser","Reset"),()->{
             auto();
             BuilderTools.refresh(p);
@@ -531,7 +550,11 @@ final class BusSettings {
         p.pair(tr("Dernier A","Last A"),()->infer(p,a,true,false),tr("Dernier B","Last B"),()->infer(p,b,false,false));
         p.text(tr("Vise le dernier support ou détecte la rangée. Le pas est l’écart entre deux fils, en blocs.",
                 "Aim at the last support or detect the row. Spacing is the distance between lines in blocks."));
-        p.toggle(tr("Autoriser les marches","Allow stairs"),stairs,()->{stairs=!stairs;BuilderTools.refresh(p);});
+        p.toggle(tr("Autoriser les marches","Allow stairs"),stairs,()->{
+            stairs=!stairs;
+            if (!stairs) ascent=descent=Vertical.AUTO;
+            BuilderTools.refresh(p);
+        });
         p.toggle(tr("Créer les supports","Build supports"),supports,()->{supports=!supports;BuilderTools.refresh(p);});
         p.button(replace==null?tr("Remplacer ce matériau…","Replace this material…"):
                 tr("Garder les supports","Keep supports"),()->{replace=replace==null?style:null;BuilderTools.refresh(p);});

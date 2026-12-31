@@ -38,11 +38,26 @@ public final class BusPlanner {
         }
     }
     public enum Material { WOOL, CONCRETE, GLASS }
+    // TOWER désigne le verre à la montée et la spirale à la descente.
+    public enum Vertical { AUTO, STAIR, COMPACT, TOWER }
     public record Finish(Material material,@NonNull DyeColor color) {}
     public record Config(int width,int limit,Layout start,Layout end,int pitch,int columns,
                          Mode mode,boolean sync,boolean stairs,boolean supports,Finish base,
                          Map<Integer,Finish> overrides,BlockPos branch,Finish replace,boolean audit,
-                         List<BlockPos> outlets,boolean alternating,List<Integer> sizes,int minOutput,BusCopy copy) {
+                         List<BlockPos> outlets,boolean alternating,List<Integer> sizes,int minOutput,BusCopy copy,
+                         Vertical ascent,Vertical descent) {
+        public Config(int width,int limit,Layout start,Layout end,int pitch,int columns,
+                      Mode mode,boolean sync,boolean stairs,boolean supports,Finish base,
+                      Map<Integer,Finish> overrides,BlockPos branch,Finish replace,boolean audit,
+                      List<BlockPos> outlets,boolean alternating,List<Integer> sizes,int minOutput,BusCopy copy) {
+            this(width,limit,start,end,pitch,columns,mode,sync,stairs,supports,base,overrides,branch,replace,audit,
+                    outlets,alternating,sizes,minOutput,copy,Vertical.AUTO,Vertical.AUTO);
+        }
+        public Config vertical(Vertical up,Vertical down) {
+            return new Config(width,limit,start,end,pitch,columns,mode,sync,stairs,supports,base,overrides,branch,
+                    replace,audit,outlets,alternating,sizes,minOutput,copy,up,down);
+        }
+        Vertical structure(int dy) { return dy>0?ascent:dy<0?descent:Vertical.AUTO; }
         public Config(int width,int limit,Layout start,Layout end,int pitch,int columns,
                       Mode mode,boolean sync,boolean stairs,boolean supports,Finish base,
                       Map<Integer,Finish> overrides,BlockPos branch,Finish replace,boolean audit,
@@ -52,7 +67,7 @@ public final class BusPlanner {
         }
         public Config withCopy(BlockPos c,BusCopy selection) {
             return new Config(width,limit,start,end,pitch,columns,mode,sync,stairs,supports,base,overrides,c,
-                    replace,audit,outlets,alternating,sizes,minOutput,selection);
+                    replace,audit,outlets,alternating,sizes,minOutput,selection,ascent,descent);
         }
         boolean copies(int bit) { return branch!=null && copy.slot(bit)>=0; }
         BlockPos copyPort(int bit,Direction right) { return port(branch,end,copy.slot(bit),this,right); }
@@ -65,7 +80,7 @@ public final class BusPlanner {
         }
         public Config withMinOutput(int minimum) {
             return new Config(width,limit,start,end,pitch,columns,mode,sync,stairs,supports,base,overrides,branch,
-                    replace,audit,outlets,alternating,sizes,minimum,copy);
+                    replace,audit,outlets,alternating,sizes,minimum,copy,ascent,descent);
         }
         public Config(int width,int limit,Layout start,Layout end,int pitch,int columns,
                       Mode mode,boolean sync,boolean stairs,boolean supports,Finish base,
@@ -80,6 +95,9 @@ public final class BusPlanner {
             this(width,limit,start,end,pitch,columns,mode,sync,stairs,supports,base,overrides,branch,replace,audit,List.of(),false);
         }
         public Config {
+            // Journaux antérieurs à ROUTE-07D.
+            if (ascent==null) ascent=Vertical.AUTO;
+            if (descent==null) descent=Vertical.AUTO;
             outlets=outlets.stream().<BlockPos>map(p->Objects.requireNonNull(p).immutable()).toList();
             sizes=List.copyOf(sizes);
             overrides=Map.copyOf(overrides);
@@ -300,6 +318,7 @@ public final class BusPlanner {
     }
 
     Plan mapped(List<BlockPos> from,List<BlockPos> to) {
+        if (config.structure(to.getFirst().getY()-from.getFirst().getY())!=Vertical.AUTO) return fail(0,"structurePorts");
         if (config.stairs && config.width>=2 && from.getFirst().getY()==from.getLast().getY()
                 && to.getFirst().getY()==to.getLast().getY()
                 && from.getLast().subtract(Objects.requireNonNull(from.getFirst())).equals(to.getFirst().subtract(Objects.requireNonNull(to.getLast())))) {
@@ -426,6 +445,7 @@ public final class BusPlanner {
     private static final class VerticalCursor {
         final VerticalKey key;
         int visited,winner;
+        BundleWork pending;
         VerticalCursor(VerticalKey key) { this.key=key; }
     }
 
@@ -502,7 +522,179 @@ public final class BusPlanner {
         return best;
     }
 
+    // Générer une seule volée à l'origine. Les supports et les dégagements
+    // réels sont vérifiés après translation, indépendamment pour chaque bit.
+    private List<BlockPos> towerModel(int dy,@NonNull Direction forward,@NonNull Direction side,boolean solid) {
+        var top=BlockPos.ZERO.above(dy);
+        var model=new BusPlanner(config,new Space() {
+            public boolean clear(BlockPos p) { return !solid || !p.equals(top.below()); }
+            public int cost(BlockPos p,int bit) { return 1; }
+            public int capacity() { return capacity; }
+        },zFirst);
+        return dy>0?model.ladder(BlockPos.ZERO,top,0,forward):model.spiral(BlockPos.ZERO,top,0,side,forward);
+    }
+
+    private boolean clearLine(Line line) {
+        var path=line.path;
+        for (int i=0;i<path.size();i++) {
+            var p=Objects.requireNonNull(path.get(i));
+            if (space.cost(p,line.bit)<0) return false;
+            if (i==0) continue;
+            var prev=Objects.requireNonNull(path.get(i-1));
+            if (p.getY()==prev.getY()) continue;
+            var air=(p.getY()>prev.getY()?prev:p).above();
+            if (!space.clear(air) && !(p.getY()>prev.getY() && space.glass(air))) return false;
+        }
+        return true;
+    }
+
+    private Plan stairs(BlockPos a,BlockPos b,boolean compact) {
+        int dy=b.getY()-a.getY(), rise=Math.abs(dy);
+        var side=right(a,b);
+        var forward=side.getCounterClockWise();
+        int run=Math.max(Math.abs(a.getX()-b.getX()),Math.abs(a.getZ()-b.getZ()));
+        if (compact && config.width>1 && (config.start==Layout.UP || config.start==Layout.DOWN))
+            return interleaved(a,b,side);
+        int length=compact?12:8;
+        int flights=(rise+length-1)/length;
+        int spare=run-rise-2*(flights-1);
+        if (spare<0 || !a.relative(forward,run).above(dy).equals(b)) return fail(0,"structure");
+        var lines=new ArrayList<Line>();
+        for (int bit=0;bit<config.width;bit++) {
+            var p=port(a,config.start,bit,config,side);
+            var path=new ArrayList<BlockPos>();
+            path.add(p);
+            for (int i=0;i<spare/2;i++) path.add(p=p.relative(forward));
+            for (int f=0;f<flights;f++) {
+                if (f>0) for (int j=0;j<2;j++) path.add(p=p.relative(forward));
+                for (int i=f*rise/flights;i<(f+1)*rise/flights;i++)
+                    path.add(p=p.relative(forward).above(Integer.signum(dy)));
+            }
+            while (path.size()<=run) path.add(p=p.relative(forward));
+            var line=new Line(bit,path,new TreeMap<>());
+            if (!clearLine(line) || !claim(line,false)) return fail(bit,"structure");
+            lines.add(line);
+        }
+        return finish(lines,false);
+    }
+
+    // Décaler les coudes avant la tour. Pour les étages, sortir latéralement
+    // sur des colonnes distinctes, puis revenir à la hauteur de chaque sortie.
+    static final Space EMPTY_VOLUME=new Space() {
+        public boolean clear(BlockPos p) { return true; }
+        public int cost(BlockPos p,int bit) { return 1; }
+    };
+
+    // Uniquement pour la géométrie immuable. Les validations de BusWorld
+    // sur les blocs réels gardent leur propre contrôle des conflits.
+    private static final class BundleWork {
+        final BusPlanner trial;
+        final List<Line> lines=new ArrayList<>();
+        List<BlockPos> model=List.of();
+        int used;
+        BundleWork(BusPlanner trial) { this.trial=trial; }
+    }
+
+    private Plan bundle(BlockPos a,BlockPos b,int offset,boolean stacked,BundleWork work) {
+        int dy=b.getY()-a.getY();
+        int run=Math.max(Math.abs(a.getX()-b.getX()),Math.abs(a.getZ()-b.getZ()));
+        var side=run==0?towerForward().getClockWise():Objects.requireNonNull(right(a,b));
+        var forward=side.getCounterClockWise();
+        int shift=(b.getX()-a.getX())*side.getStepX()+(b.getZ()-a.getZ())*side.getStepZ();
+        boolean spread=dy<0 && config.width>1 && !stacked && (config.pitch==2 || shift!=0 || offset>0);
+        int span=(config.width-1)*config.pitch;
+        int distance=offset==0?run:offset<0?0:run+offset;
+        if (shift!=0 || spread) distance=Math.max(distance,span+4+(spread?run:0)+Math.max(offset,0));
+        if (stacked) distance=run+5+Math.abs(offset);
+        var face=dy<0 && distance>run?side:forward;
+        var across=face==side?forward:zFirst?side.getOpposite():side;
+        if (work.model.isEmpty()) {
+            boolean solid=false;
+            for (int i=0;i<config.width;i++) {
+                var start=port(a,config.start,i,config,side);
+                var end=port(b,config.end,i,config,side);
+                if (!reserve(start,i) || !reserve(end,i)) return fail(i,"ports");
+                if (distance==run && !space.clear(end.below()) && !space.glass(end.below())) solid=true;
+            }
+            work.model=towerModel(dy,face,across,solid);
+            if (work.model.isEmpty()) return fail(0,"structure");
+        }
+        var model=work.model;
+        var slice=Slices.current();
+        int startCells=work.used;
+        for (int bit=work.lines.size();bit<config.width;bit++) {
+            Slices.checkCurrent();
+            if (slice!=null && (space==EMPTY_VOLUME || space instanceof SectionRoute) && work.used>startCells
+                    && (work.used-startCells>=384 || slice.timeUp())) slice.pauseLine(bit);
+            var start=port(a,config.start,bit,config,side);
+            var end=port(b,config.end,bit,config,side);
+            var path=new ArrayList<BlockPos>();
+            path.add(start);
+            int reach=distance+(dy<0 && stacked?4*(bit%3):0);
+            var foot=start.relative(forward,reach);
+            int lane=config.start==Layout.RIGHT || config.start.name().equals(side.name())?bit:config.width-1-bit;
+            if (stacked) {
+                foot=foot.relative(side,Math.max(0,shift)+4+bit*3);
+                walk(path,side,Math.max(0,shift)+4+bit*3);
+                walk(path,forward,reach);
+            } else {
+                foot=foot.relative(side,spread?Math.max(shift,0)+Math.max(0,6-config.pitch)*lane:shift);
+                if (!bend(path,foot,lane,side,0)) return fail(bit,"structure");
+            }
+            for (int j=1;j<model.size();j++) path.add(foot.offset(Objects.requireNonNull(model.get(j))));
+            if (spread) {
+                var tail=new ArrayList<BlockPos>();
+                tail.add(end);
+                if (!bend(tail,path.getLast(),lane,side,0)) return fail(bit,"structure");
+                for (int i=tail.size()-2;i>=0;i--) path.add(tail.get(i));
+            } else {
+                walk(path,forward,run-reach);
+                if (stacked) walk(path,side,shift-Math.max(0,shift)-4-bit*3);
+            }
+            if ((work.used+=path.size())>capacity) return fail(bit,"budget");
+            var line=new Line(bit,path,new TreeMap<>());
+            if (!Objects.equals(path.getLast(),end) || !clearLine(line) || !claim(line,false)) return fail(bit,"structure");
+            work.lines.add(line);
+        }
+        return finish(work.lines,false);
+    }
+
+    private static void walk(List<BlockPos> path,@NonNull Direction dir,int steps) {
+        for (int i=0;i<Math.abs(steps);i++) path.add(path.getLast().relative(dir,Integer.signum(steps)));
+    }
+
+    Plan structures(BlockPos a,BlockPos b,Vertical style) {
+        boolean stacked=config.width>1 && (config.start==Layout.UP || config.start==Layout.DOWN);
+        if (config.width>1 && (config.start==Layout.MATRIX || !stacked && config.start!=Layout.RIGHT
+                && (a.getX()!=b.getX() || a.getZ()!=b.getZ())
+                && Direction.valueOf(Objects.requireNonNull(config.start.name())).getAxis()!=right(a,b).getAxis()))
+            return fail(0,"structurePorts");
+        if (style==Vertical.STAIR || style==Vertical.COMPACT) return stairs(a,b,style==Vertical.COMPACT);
+        var slice=Slices.current();
+        var cursor=slice==null?null:slice.vertical(new VerticalKey(a,b,config,zFirst,space.previewCoupling()));
+        int attempt=0;
+        int span=(config.width-1)*config.pitch;
+        int[] offsets={0,-1,5,span+5,span+12,span+24};
+        for (int offset:offsets) {
+            if (cursor!=null && ++attempt<=cursor.visited) continue;
+            var work=cursor!=null && cursor.pending!=null?cursor.pending:new BundleWork(new BusPlanner(config,space,zFirst));
+            if (cursor!=null && (space==EMPTY_VOLUME || space instanceof SectionRoute)) cursor.pending=work;
+            var result=work.trial.bundle(a,b,offset,stacked,work);
+            if (cursor!=null) cursor.pending=null;
+            if (result.valid() || result.reason.equals("ports")) return result;
+            if (cursor!=null && slice!=null) {
+                cursor.visited=attempt;
+                if (attempt<offsets.length && slice.timeUp()) throw new Yield();
+            }
+        }
+        return fail(0,"structure");
+    }
+
     Plan plan(BlockPos a,BlockPos b,BlockPos via) {
+        int dy=b.getY()-a.getY();
+        var style=config.structure(dy);
+        if (style!=Vertical.AUTO && (via!=null || config.split() || config.branch!=null
+                || !config.stairs || config.start!=config.end)) return fail(0,"structurePorts");
         if (config.split()) {
             if (config.valid() && config.alternating && config.outlets.size()==1 && config.stairs
                     && config.start==Layout.RIGHT && config.end==Layout.RIGHT && via==null
@@ -516,8 +708,16 @@ public final class BusPlanner {
         }
         int dx=Math.abs(a.getX()-b.getX()), dz=Math.abs(a.getZ()-b.getZ());
         int rise=Math.abs(b.getY()-a.getY());
+        if (config.valid() && config.stairs && config.branch==null && via==null && config.start==config.end
+                && (style!=Vertical.AUTO || config.width>1 && rise>14 && rise>Math.max(dx,dz)
+                    && (config.mode==Mode.AUTO || config.mode==Mode.COMPACT || config.mode==Mode.SYNC))) {
+            if (minimumCells(a,b)*config.width>capacity) return fail(0,"budget");
+            var group=structures(a,b,style);
+            if (group.valid()) return group;
+            if (style!=Vertical.AUTO) return fail(group.failed,group.reason.equals("relay")?"structure":group.reason);
+        }
         if (config.valid() && config.width==1 && config.stairs && config.branch==null && via==null
-                && rise>14 && rise>Math.max(dx,dz) && (long)rise+dx+dz<=512
+                && rise>14 && rise>Math.max(dx,dz) && minimumCells(a,b)<=capacity
                 && (config.mode==Mode.AUTO || config.mode==Mode.COMPACT || config.mode==Mode.SYNC)) {
             var composed=vertical(a,b);
             if (composed.valid()) return composed;
@@ -1164,6 +1364,8 @@ public final class BusPlanner {
         private final List<Frontier> searches=new ArrayList<>();
         private final List<VerticalCursor> verticals=new ArrayList<>();
         private int verticalIndex;
+        private long deadline;
+        boolean timeUp() { return System.nanoTime()>=deadline; }
         private VerticalCursor vertical(VerticalKey key) {
             if (verticalIndex<verticals.size() && !verticals.get(verticalIndex).key.equals(key))
                 verticals.subList(verticalIndex,verticals.size()).clear();
@@ -1198,6 +1400,7 @@ public final class BusPlanner {
         public <T> @org.jspecify.annotations.Nullable T advance(java.util.function.Supplier<T> action) {
             index=0;
             verticalIndex=0;
+            deadline=System.nanoTime()+3_000_000L;
             remaining=1200;
             ACTIVE.set(this);
             try {
