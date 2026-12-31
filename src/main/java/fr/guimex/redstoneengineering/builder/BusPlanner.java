@@ -34,7 +34,18 @@ public final class BusPlanner {
     public record Config(int width,int limit,Layout start,Layout end,int pitch,int columns,
                          Mode mode,boolean sync,boolean stairs,boolean supports,Finish base,
                          Map<Integer,Finish> overrides,BlockPos branch,Finish replace,boolean audit,
-                         List<BlockPos> outlets,boolean alternating,List<Integer> sizes) {
+                         List<BlockPos> outlets,boolean alternating,List<Integer> sizes,int minOutput) {
+        public Config(int width,int limit,Layout start,Layout end,int pitch,int columns,
+                      Mode mode,boolean sync,boolean stairs,boolean supports,Finish base,
+                      Map<Integer,Finish> overrides,BlockPos branch,Finish replace,boolean audit,
+                      List<BlockPos> outlets,boolean alternating,List<Integer> sizes) {
+            this(width,limit,start,end,pitch,columns,mode,sync,stairs,supports,base,overrides,branch,replace,audit,
+                    outlets,alternating,sizes,1);
+        }
+        public Config withMinOutput(int minimum) {
+            return new Config(width,limit,start,end,pitch,columns,mode,sync,stairs,supports,base,overrides,branch,
+                    replace,audit,outlets,alternating,sizes,minimum);
+        }
         public Config(int width,int limit,Layout start,Layout end,int pitch,int columns,
                       Mode mode,boolean sync,boolean stairs,boolean supports,Finish base,
                       Map<Integer,Finish> overrides,BlockPos branch,Finish replace,boolean audit,
@@ -89,7 +100,7 @@ public final class BusPlanner {
         }
         public Finish finish(int bit) { return overrides.getOrDefault(bit,base); }
         public boolean valid() {
-            return validSizes() && outlets.size()<width && (!split() || branch==null && !audit) && width>=1 && width<=limit && width<=MAX_BITS && limit<=256 && pitch>=2 && pitch<=16 && columns>=1
+            return minOutput>=1 && minOutput<=15 && validSizes() && outlets.size()<width && (!split() || branch==null && !audit) && width>=1 && width<=limit && width<=MAX_BITS && limit<=256 && pitch>=2 && pitch<=16 && columns>=1
                     && columns<=256 && start!=null && end!=null && base!=null && mode!=null;
         }
     }
@@ -99,9 +110,11 @@ public final class BusPlanner {
         int cost(BlockPos pos,int bit);
         boolean clear(BlockPos pos);
         default int inputPower(BlockPos pos) { return 15; }
+        default int inputPower(Line line) { return inputPower(line.path.getFirst()); }
         default boolean relayAllowed(BlockPos pos) { return true; }
         default boolean glass(BlockPos pos) { return false; }
         default int risks(BlockPos p,int bit) { return 0; }
+        default int risks(Line line,int i) { return risks(line.path.get(i),line.bit); }
         default void limitReached() {}
         default int resources(Line line,int i) {
             return (line.delays.containsKey(i)?3:1)+(cost(line.path.get(i),line.bit)>0?1:0);
@@ -118,6 +131,32 @@ public final class BusPlanner {
             var d=p.subtract(Objects.requireNonNull(path.get(i-1)));
             return d.getY()==0 && d.equals(path.get(i+1).subtract(p));
         }
+        // Une marche reste une liaison entre deux poudres. Le premier fil après
+        // un relais reçoit 15, quelle que soit la durée réglée sur celui-ci.
+        int outputPower(int input) {
+            int power=input;
+            for (int i=1;i<path.size();i++) {
+                if (power<=0) return 0;
+                if (delays.containsKey(i)) power=15;
+                else if (!delays.containsKey(i-1)) power--;
+            }
+            return power;
+        }
+
+        boolean ensureOutput(int input,int minimum,Space space) {
+            if (outputPower(input)>=minimum) return true;
+            // Une dernière régénération suffit si le préfixe est alimenté.
+            int earliest=Math.max(1,path.size()-1-(16-minimum));
+            for (int i=path.size()-2;i>=earliest;i--) {
+                if (delays.containsKey(i)) break;
+                if (straight(i) && space.relayAllowed(path.get(i))) {
+                    delays.put(i,1);
+                    return outputPower(input)>=minimum;
+                }
+            }
+            return false;
+        }
+
         boolean balance(int target,Space space) {
             int remaining=target-ticks();
             // Utiliser les crans libres avant d’ajouter une diode sur le trajet.
@@ -615,7 +654,9 @@ public final class BusPlanner {
             var path=line.path;
             int bit=line.bit;
             if ((cells+=path.size())>MAX_CELLS) return fail(bit,"budget");
-            int start=0, reach=space.inputPower(path.getFirst());
+            int input=space.inputPower(line);
+            if (input<1) return fail(bit,"input");
+            int start=0, reach=input;
             if (!line.delays.isEmpty()) {
                 int preset=line.delays.keySet().iterator().next();
                 if (preset>reach) return fail(bit,"relay");
@@ -630,10 +671,13 @@ public final class BusPlanner {
                 start=i+1;
                 reach=15;
             }
+            if (!line.ensureOutput(input,config.minOutput,space)) return fail(bit,"power");
         }
-        if (config.sync || config.mode==Mode.SYNC) {
-            int target=lines.stream().mapToInt(line->line.ticks()).max().orElse(0);
-            for (var line:lines) if (!line.balance(target,space)) return fail(line.bit,"sync");
+        boolean sync=config.sync || config.mode==Mode.SYNC;
+        int target=sync?lines.stream().mapToInt(line->line.ticks()).max().orElse(0):0;
+        for (var line:lines) {
+            if (sync && (!line.balance(target,space) || line.ticks()!=target)) return fail(line.bit,"sync");
+            if (line.outputPower(space.inputPower(line))<config.minOutput) return fail(line.bit,"power");
         }
         return new Plan(List.copyOf(lines),-1,woven?"interleaved":"");
     }

@@ -24,6 +24,7 @@ final class BusSettings {
     private @NonNull Layout start=Layout.RIGHT,end=Layout.RIGHT;
     private @NonNull Mode mode=Mode.AUTO;
     private static final int LIMIT=BusPlanner.MAX_BITS;
+    private int minOutput=1;
     private int width=2,pitch=2,columns=4,bit=-1;
     private boolean sync=true,stairs=true,supports=true,advanced;
     private boolean pickingBit;
@@ -44,6 +45,7 @@ final class BusSettings {
         start=end=Layout.RIGHT;
         mode=Mode.AUTO;
         pitch=2;
+        minOutput=1;
         sync=stairs=supports=true;
         resetPorts();
         branch=null;
@@ -86,7 +88,7 @@ final class BusSettings {
 
     Config snapshot(int bits,boolean audit) {
         return new Config(bits==0?width:bits,LIMIT,start,end,pitch,columns,mode,sync,stairs,supports,
-                base,overrides,branch,replace,audit,bits==1?List.of():outlets,alternating,bits==1?List.of():sizes());
+                base,overrides,branch,replace,audit,bits==1?List.of():outlets,alternating,bits==1?List.of():sizes(),minOutput);
     }
     void width(int bits) { if (width!=bits) resetPorts(); width=bits; bit=-1; firstBit=0; pickingBit=false; }
     void resetBranch() { pickingOutputs=false;branch=null;replace=null;outlets.clear();custom=null;showOutputs=alternating=false; }
@@ -368,6 +370,10 @@ final class BusSettings {
                                 if(mode==Mode.AUTO) mode=Mode.FIXED;
                                 BuilderTools.refresh(p);});
             }
+            p.button(tr("Sortie min. · ","Min output · ")+(minOutput==1?"Auto":Integer.toString(minOutput)),()->{
+                minOutput=minOutput%15+1;
+                BuilderTools.refresh(p);
+            });
             p.toggle(tr("Aligner les délais","Match delays"),sync,()->{sync=!sync;if (!sync && mode==Mode.SYNC) mode=Mode.AUTO;BuilderTools.refresh(p);});
             p.button(tr("Mode · ","Mode · ")+switch(mode) {
                 case AUTO -> "Auto";

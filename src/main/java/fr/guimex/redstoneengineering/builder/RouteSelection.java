@@ -67,7 +67,7 @@ final class RouteSelection {
                         if (occupied.getOrDefault(neighbor,line.bit())!=line.bit()) risks++;
                     }
                 }
-                risks+=space.risks(p,line.bit());
+                risks+=space.risks(line,i);
                 resources+=space.resources(line,i);
                 sections.computeIfAbsent(alongX?p.getX():p.getZ(),_->new Section())
                         .add(alongX?p.getZ():p.getX(),p.getY());

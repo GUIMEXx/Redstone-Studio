@@ -202,6 +202,9 @@ final class BusWorld implements BusPlanner.Space {
         if (config.width()>1 && plan.reason().equals("ports") && !Objects.equals(request.a(),request.b()))
             return tight(plan.failed(),null);
         return "Bit "+plan.failed()+" · "+switch(plan.reason()) {
+            case "input" -> tr("Le signal s’éteint avant A. Renforce l’entrée.","Signal expires before A. Boost the input.");
+            case "power" -> tr("Sortie minimale inaccessible. Prévois un palier avant la sortie ou réduis le minimum.",
+                    "Minimum output unreachable. Leave a flat section before the output or lower the minimum.");
             case "relay" -> tr("Prévois une section droite et plate pour le répéteur.","Leave a straight, flat section for a repeater.");
             case "sync" -> tr("Pas de palier pour synchroniser. Allonge le tracé.","No room to synchronize. Extend the path.");
             case "budget" -> tr("Limite de calcul ou de cases. Réduis la largeur ou découpe le trajet.","Search or cell limit reached. Use fewer bits or split the route.");
@@ -248,7 +251,7 @@ final class BusWorld implements BusPlanner.Space {
         var b=(right.isEmpty()?left:right).getFirst();
         var detected=new BusPlanner.Config(config.width(),config.limit(),BusPlanner.Layout.valueOf(a.axis().name()),
                 BusPlanner.Layout.valueOf(b.axis().name()),a.pitch(),config.columns(),config.mode(),config.sync(),
-                config.stairs(),config.supports(),config.base(),config.overrides(),null,null,false);
+                config.stairs(),config.supports(),config.base(),config.overrides(),null,null,false).withMinOutput(config.minOutput());
         var world=new BusWorld(player,request,detected);
         world.starts=left.isEmpty()?translate(b.ports(),request.a()):a.ports();
         world.targets=right.isEmpty()?translate(a.ports(),request.b()):b.ports();
@@ -322,7 +325,7 @@ final class BusWorld implements BusPlanner.Space {
             }
         }
         var mirrored=new BusPlanner.Config(config.width(),config.limit(),side,side,config.pitch(),config.columns(),
-                config.mode(),config.sync(),config.stairs(),config.supports(),config.base(),config.overrides(),null,null,false);
+                config.mode(),config.sync(),config.stairs(),config.supports(),config.base(),config.overrides(),null,null,false).withMinOutput(config.minOutput());
         var other=new BusWorld(player,request,mirrored).prepareSide();
         if (other.edits().isEmpty() || !other.contacts().isEmpty()) return first;
         blocker=obstruction=null;
@@ -343,6 +346,7 @@ final class BusWorld implements BusPlanner.Space {
 
         boolean matches(ServerPlayer owner,Request r) { return player==owner && request.equals(r); }
 
+        private int output;
         Result advance(BusPlanner.Slices slice) {
             if (fallback) return null;
             int stop=Math.min(config.width(),bit+Math.max(1,192/length));
@@ -355,7 +359,7 @@ final class BusWorld implements BusPlanner.Space {
             for (var edit:bases) guard.remove(edit.pos());
             return new Result(List.copyOf(bases),config.width()+" bits · "+signals.size()
                     +tr(" cases · "," cells · ")+relays+tr(" relais · "," repeaters · ")+(relays/config.width())
-                    +tr(" RT estimés · entrée supposée 15. "," estimated RT · assumed input 15. "),
+                    +tr(" RT estimés · sortie prévue "," estimated RT · predicted output ")+output+tr(" · entrée supposée 15. "," · assumed input 15. "),
                     Collections.unmodifiableMap(guard),List.of(),Set.copyOf(connections));
         }
 
@@ -379,6 +383,7 @@ final class BusWorld implements BusPlanner.Space {
             if (!Objects.equals(path.getLast(),config.output(request.b(),bit,side))) return false;
             var line=new BusPlanner.Line(bit,path,new TreeMap<>());
             if (!new BusPlanner(config,BusWorld.this,false).finish(List.<BusPlanner.Line>of(line),false).valid()) return false;
+            output=line.outputPower(15);
             connections.add(start);
             connections.add(path.getLast());
             relays+=line.delays().size();
@@ -418,9 +423,31 @@ final class BusWorld implements BusPlanner.Space {
         return ends.getOrDefault(p,-1)==bit;
     }
 
+    // Le côté libre du port dépend de la géométrie finale, inconnue pendant inspect.
+    private boolean intended(BusPlanner.Line line,int i,@NonNull BlockPos neighbor) {
+        var path=line.path();
+        boolean input=i==0;
+        if (!input && i!=path.size()-1) return false;
+        var p=Objects.requireNonNull(path.get(i));
+        if (!terminal(p,line.bit()) || ends.containsKey(neighbor)) return false;
+        var inside=path.get(input?1:i-1);
+        var outside=Objects.requireNonNull(Direction.getNearest(p.subtract(inside.atY(p.getY())),Direction.NORTH));
+        if (!p.relative(outside).equals(neighbor)) return false;
+        var state=player.level().getBlockState(neighbor);
+        return state.is(Blocks.REDSTONE_WIRE) || DiodeBlock.isDiode(state)
+                && state.getValue(DiodeBlock.FACING)==(input?outside:outside.getOpposite());
+    }
+
+    @Override public int risks(BusPlanner.Line line,int i) {
+        var neighbors=risks.get(new Cell(line.bit(),line.path().get(i)));
+        if (neighbors==null) return 0;
+        int count=0;
+        for (var n:neighbors) if (!intended(line,i,Objects.requireNonNull(n))) count++;
+        return count;
+    }
+
     private void recordContacts(BlockPos p,Set<BlockPos> contacts) {
         if (contacts==null || contacts.isEmpty()) return;
-        if (terminal(p,currentBit)) contacts.removeIf(n->ends.getOrDefault(n,currentBit)==currentBit);
         if (!contacts.isEmpty()) risks.put(new Cell(currentBit,p),contacts);
     }
 
@@ -579,8 +606,14 @@ final class BusWorld implements BusPlanner.Space {
         var level=player.level();
         var bases=new ArrayList<Edit>();
         var signals=new LinkedHashMap<BlockPos,Edit>();
-        int low=Integer.MAX_VALUE,high=0,repeaters=0,glassSteps=0;
+        var guard=new HashMap<BlockPos,BlockState>();
+        int low=Integer.MAX_VALUE,high=0,repeaters=0,glassSteps=0,min=15,max=0,weakest=15;
         for (var line:plan.lines()) {
+            int input=inputPower(line);
+            weakest=Math.min(weakest,input);
+            int power=line.outputPower(input);
+            min=Math.min(min,power);
+            max=Math.max(max,power);
             low=Math.min(low,line.ticks());
             high=Math.max(high,line.ticks());
             var path=line.path();
@@ -590,10 +623,27 @@ final class BusWorld implements BusPlanner.Space {
                 if (terminal(p,line.bit()))
                     connections.add(p);
                 for (var n:risks.getOrDefault(new Cell(line.bit(),p),Set.of())) {
+                    if (intended(line,i,Objects.requireNonNull(n))) continue;
                     // Une poudre deux niveaux plus bas ne rejoint pas la nouvelle poudre.
                     if (n.getY()==p.getY()-2 && level.getBlockState(n).is(Blocks.REDSTONE_WIRE)
                             && !line.delays().containsKey(i)) continue;
                     contacts.add(new BuilderServer.Contact(line.bit(),p,n,ends.getOrDefault(n,-1)));
+                }
+                // Un bloc conducteur adjacent peut relayer une alimentation forte
+                // située à deux cases, hors du voisinage de la poudre.
+                for (var side:Direction.Plane.HORIZONTAL) {
+                    var block=p.relative(Objects.requireNonNull(side));
+                    var state=level.getBlockState(block);
+                    guard.put(block,state);
+                    if (!state.isRedstoneConductor(level,block)) continue;
+                    for (var d:Direction.values()) {
+                        var source=block.relative(d);
+                        if (source.equals(p)) continue;
+                        var neighbor=guard.computeIfAbsent(source,n->level.getBlockState(Objects.requireNonNull(n)));
+                        if (neighbor.getDirectSignal(level,source,d)>0
+                                || DiodeBlock.isDiode(neighbor) && neighbor.getValue(DiodeBlock.FACING)==d)
+                            contacts.add(new BuilderServer.Contact(line.bit(),p,source,ends.getOrDefault(source,-1)));
+                    }
                 }
                 boolean down=i+1<path.size() && path.get(i+1).getY()<p.getY();
                 var base=p.below();
@@ -632,7 +682,6 @@ final class BusWorld implements BusPlanner.Space {
         }
         var edits=new ArrayList<>(bases);
         edits.addAll(signals.values());
-        var guard=new HashMap<BlockPos,BlockState>();
         for(var e:edits) {
             for(int dy=-1;dy<=1;dy++) {
                 var q=e.pos().above(dy);
@@ -650,7 +699,8 @@ final class BusWorld implements BusPlanner.Space {
         long replaced=edits.stream().filter(e->!e.before().isAir()).count();
         String report=variants+(replaced>0?replaced+tr(" remplacements · "," replacements · "):"")+config.width()+" bits · "+signals.size()+tr(" cases · "," cells · ")+repeaters
                 +tr(" relais · "," repeaters · ")+low+(low==high?"":"–"+high)+" RT"
-                +tr(" estimés · entrée min. "," estimated · min input ")+weakest+tr(" (éteint = hypothèse 15). "," (off assumes 15). ");
+                +tr(" estimés · sortie prévue "," estimated · predicted output ")+min+(min==max?"":"–"+max)
+                +tr(" · entrée min. "," · min input ")+weakest+tr(" (éteint = hypothèse 15). "," (off assumes 15). ");
         if ("interleaved".equals(plan.reason())) report=tr("Escalier imbriqué · ","Interleaved stairs · ")+report;
         if (request.options().pins().reverse()) report=tr("B inversé · ","B reversed · ")+report;
         if (config.split()) report=(config.outlets().size()+1)+tr(" sorties · "," outputs · ")+report;
@@ -679,13 +729,20 @@ final class BusWorld implements BusPlanner.Space {
         return true;
     }
 
-    private int weakest=15;
-    @Override public int inputPower(BlockPos pos) {
-        var state=player.level().getBlockState(Objects.requireNonNull(pos));
-        int power=state.is(Blocks.REDSTONE_WIRE)?state.getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.POWER):0;
-        // Une ligne éteinte ne donne aucune indication sur le niveau du prochain front.
-        if (power>0) weakest=Math.min(weakest,power);
-        return power>0?power:15;
+    @Override public int inputPower(BusPlanner.Line line) {
+        var level=player.level();
+        var pos=Objects.requireNonNull(line.path().getFirst());
+        var state=level.getBlockState(pos);
+        int loss=0;
+        if (!state.is(Blocks.REDSTONE_WIRE)) {
+            // Si A est à créer, la poudre existante en amont perd un niveau à A.
+            var next=line.path().get(1);
+            var upstream=Objects.requireNonNull(Direction.getNearest(pos.subtract(next.atY(pos.getY())),Direction.NORTH));
+            state=level.getBlockState(pos.relative(upstream));
+            loss=1;
+        }
+        int power=state.is(Blocks.REDSTONE_WIRE)?state.getValue(RedstoneWireBlock.POWER):0;
+        return power>0?power-loss:15;
     }
 
     @Override public boolean relayAllowed(BlockPos pos) {
@@ -761,7 +818,7 @@ final class BusWorld implements BusPlanner.Space {
         surveyed=seen;
         var compact=new BusPlanner.Config(config.width(),config.limit(),config.start(),config.end(),config.pitch(),
                 config.columns(),BusPlanner.Mode.COMPACT,config.sync(),config.stairs(),config.supports(),
-                config.base(),config.overrides(),null,null,true);
+                config.base(),config.overrides(),null,null,true).withMinOutput(config.minOutput());
         var plan=new BusPlanner(compact,this,false).plan(a,b,null);
         if (!plan.valid()) return fail(diagnostic);
         var candidate=new LinkedHashMap<BlockPos,BlockState>();
