@@ -62,6 +62,14 @@ Le chantier en cours est enregistré avec le monde, par joueur et dimension. Apr
 
 Les chantiers par sections partent exclusivement de blocs d’air. Le journal conserve les paramètres, la vitesse et le nombre de blocs posés. Il est remplacé atomiquement et supprimé quand le chantier est terminé. Une panne peut laisser la sauvegarde Minecraft et le journal à des étapes différentes. En cas de divergence, le chantier s’arrête sans écraser les blocs. Examiner les coordonnées indiquées avant de recommencer. Une sauvegarde de chantier ne remplace pas une copie de sécurité du monde.
 
+## Modifier un bus
+
+Couper le signal, fixer A sur le premier fil puis choisir **Bus → Retrouver un bus depuis A**. Pour un bus simple construit en une fois dans l’air, la fiche du monde restitue les réglages. Pour une ligne vanilla droite, le mod cherche l’autre extrémité et les rangées parallèles. En cas de doute, marquer aussi B et indiquer la largeur, l’orientation et le pas. Vérifier les lignes colorées et le nombre de bits avant d’aller plus loin. Une branche inconnue, un circuit actif ou un bloc modifié bloque le retrait. Une reconnaissance ne modifie aucun bloc.
+
+Avec le bus sélectionné, changer les repères, le passage, les couleurs ou les paramètres de C, puis choisir **Tracer le bus**. Le calcul tient compte des emplacements libérés. Seules les différences sont proposées. **Aperçu du retrait** prépare la suppression entière. Les supports vanilla sont conservés. Confirmer dans **Zone**, ou abandonner. **Annuler** et **Rétablir** utilisent l’historique de la session.
+
+Les fiches sont locales au monde, au joueur et à la dimension. Les circuits avec ports personnalisés, remplacement de matériaux, distribution historique ou pose progressive n’ont pas de fiche d’édition automatique. Le mode vanilla ne déduit pas l’appartenance d’une dérivation, d’un croisement ou d’une ligne courbe à partir de sa seule forme.
+
 ## Vérification
 
 - JUnit sous Windows avec Java 25 — `.\gradlew.bat test --tests "*builder.*Bus*Test" --tests "*builder.*Route*Test"`.

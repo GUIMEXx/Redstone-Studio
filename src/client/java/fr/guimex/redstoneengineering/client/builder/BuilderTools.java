@@ -4,6 +4,7 @@ import java.util.Objects;
 import fr.guimex.redstoneengineering.builder.BuilderServer.Request;
 import fr.guimex.redstoneengineering.builder.BuilderServer.Tool;
 import fr.guimex.redstoneengineering.builder.BuilderServer;
+import fr.guimex.redstoneengineering.builder.BusLibrary;
 import fr.guimex.redstoneengineering.builder.ProgressiveBus;
 import fr.guimex.redstoneengineering.builder.ProgressiveBus.Action;
 import fr.guimex.redstoneengineering.builder.Stencil;
@@ -98,7 +99,9 @@ public final class BuilderTools {
         });
     }
 
+    private static long editing;
     private static void leave() {
+        editing=0;
         a = b = null;
         via = null;
         avoid = null;
@@ -464,6 +467,22 @@ public final class BuilderTools {
     }
 
     private static void bus(Panel p) {
+        if (editing==0) {
+            p.button(tr("Retrouver un bus depuis A","Find bus from A"),()->{
+                if (a==null) { p.message(tr("Fixe A sur le premier fil.","Set A on the first wire.")); return; }
+                editing=1;
+                send(p,Tool.BUS,false,null,busSettings.snapshot(0,false));
+                editing=0;
+            });
+            p.text(tr("Sans fiche, indique A, B, largeur et pas.","For unrecorded lines, set A, B, width and spacing."));
+        } else {
+            p.heading(tr("Modifier le bus sélectionné","Edit selected bus"));
+            p.pair(tr("Aperçu du retrait","Preview removal"),()->{
+                editing=-editing;
+                send(p,Tool.BUS,false,null,busSettings.snapshot(0,false));
+                editing=-editing;
+            },tr("Quitter la sélection","Deselect"),()->{editing=0;refresh(p);});
+        }
         busSettings.show(p,a,b,via);
         p.heading(tr("Deux bus 3D","Two 3D buses"));
         p.text(tr("Enregistre A et B, puis marque la seconde paire. Le tracé commence par la paire active. Les deux bus partagent les réglages 3D.",
@@ -639,7 +658,7 @@ public final class BuilderTools {
         var state = level.getBlockState(pos);
         if (!exact && !DiodeBlock.isDiode(state) && !state.is(Blocks.REDSTONE_WIRE)) pos = pos.above();
         busSettings.resetPorts();
-        if (first) { a = pos; b = null; busSettings.resetBranch(); }
+        if (first) { a = pos; if (editing==0) { b = null; busSettings.resetBranch(); } }
         else b = pos;
         clear();
         if (p == null) notice((first ? "A · " : "B · ") + label(pos));
@@ -710,7 +729,8 @@ public final class BuilderTools {
                 output, delay, subtract, dye, width, tr("fr", "en").equals("fr"), pattern, second,
                 tool == Tool.WORD ? bits : "", new BuilderServer.Options(lane, priority, via, tool==Tool.ROUTE || config!=null ? avoid : null,config,config==null?java.util.Set.of():blocked,
                         config==null || config.width()==1 || config.audit()?BuilderServer.Pins.EMPTY:busSettings.pins(),
-                        config!=null && !config.audit() && second==null && via==null && busSettings.progressive()));
+                        config!=null && !config.audit() && second==null && via==null && busSettings.progressive(),
+                        confirm && pending!=null?pending.options().edit():config!=null && !config.audit() && second==null?editing:0));
         boolean allowContacts=confirm && (acknowledged || approved.containsAll(contacts)) && !contacts.isEmpty();
         long key = confirm ? token : 0;
         if (confirm && (key == 0 || !request.equals(pending))) {
@@ -768,9 +788,20 @@ public final class BuilderTools {
                 }
                 var stage=ProgressiveBus.status();
                 if (stage!=null && stage.active()) { report=""; p.refresh(); return; }
+                if (request.options().edit()==1) {
+                    var found=BusLibrary.selection();
+                    if (found!=null) {
+                        editing=found.id();
+                        a=found.a(); b=found.b();
+                        via=found.options().via();
+                        avoid=found.options().avoid();
+                        priority=found.options().priority();
+                        busSettings.loadBus(found.options().bus());
+                    }
+                } else if (confirm && BusLibrary.selection()==null) editing=0;
                 previewTick = player.tickCount;
                 token = reply.token();
-                retryAuto=token==0 && key==0 && request.second()==null && config!=null && !config.audit() && config.width()>1;
+                retryAuto=request.options().edit()==0 && token==0 && key==0 && request.second()==null && config!=null && !config.audit() && config.width()>1;
                 pending = token == 0 ? null : request;
                 p.message(token == 0 ? report : tr("Vérifie l’aperçu avant de confirmer.", "Review the preview before confirming."));
                 contacts=reply.contacts();

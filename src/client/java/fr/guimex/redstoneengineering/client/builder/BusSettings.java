@@ -42,6 +42,28 @@ final class BusSettings {
         pins.put(port,pos);
         BuilderTools.refresh(p);
     }
+    void loadBus(Config cfg) {
+        resetPorts();
+        resetBranch();
+        width(cfg.width());
+        start=java.util.Objects.requireNonNull(cfg.start());
+        end=java.util.Objects.requireNonNull(cfg.end());
+        pitch=cfg.pitch();
+        columns=cfg.columns();
+        mode=java.util.Objects.requireNonNull(cfg.mode());
+        sync=cfg.sync();
+        stairs=cfg.stairs();
+        supports=cfg.supports();
+        minOutput=cfg.minOutput();
+        base=cfg.base();
+        overrides.clear();
+        overrides.putAll(cfg.overrides());
+        branch=cfg.branch();
+        independent=cfg.copy().independent();
+        copyText=String.join(",",cfg.copy().bits().stream().map(i->i.toString()).toList());
+        progressive=false;
+    }
+
     void auto() {
         start=end=Layout.RIGHT;
         mode=Mode.AUTO;
