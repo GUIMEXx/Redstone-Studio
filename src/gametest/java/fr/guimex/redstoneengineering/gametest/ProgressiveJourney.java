@@ -90,11 +90,11 @@ public final class ProgressiveJourney implements FabricClientGameTest {
         WorkbenchGameTest.click(game,"Routage et bus");
         game.waitTicks(4);
         game.takeScreenshot("route06a-pause");
-        WorkbenchGameTest.click(game,"Vitesse · 64 blocs/tick");
+        WorkbenchGameTest.click(game,"Vitesse · Normale");
         game.waitFor(_->stage().speed()==128,30);
         WorkbenchGameTest.click(game,"Reprendre");
         game.waitFor(_->stage().writes()>written,40);
-        WorkbenchGameTest.click(game,"Arrêter le chantier");
+        WorkbenchGameTest.click(game,"Arrêter et garder les blocs");
         waitPhase(game,Phase.STOPPED);
         game.getInput().pressKey(InputConstants.KEY_F7);
         game.waitFor(c->c.gui.screen()==null,30);
@@ -189,7 +189,7 @@ public final class ProgressiveJourney implements FabricClientGameTest {
                 game.waitFor(c->Objects.requireNonNull(c.gui.screen()).children().stream().anyMatch(w->
                         w instanceof net.minecraft.client.gui.components.AbstractWidget button
                                 && button.getMessage().getString().equals("Confirmer la construction")),40);
-                WorkbenchGameTest.click(game,"Vitesse · 64 blocs/tick");
+                WorkbenchGameTest.click(game,"Vitesse · Normale");
                 game.waitFor(_->stage().speed()==128,30);
                 game.takeScreenshot("route06a-ready");
                 WorkbenchGameTest.click(game,"Confirmer la construction");

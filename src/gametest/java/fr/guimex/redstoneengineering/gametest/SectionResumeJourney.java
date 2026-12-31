@@ -40,9 +40,9 @@ public final class SectionResumeJourney implements FabricClientGameTest {
                 AutoDustScreenGameTest.setDisplay(game,1920,1080,3,"fr_fr");
                 game.getInput().pressKey(InputConstants.KEY_F7);
                 game.waitForScreen(Panel.class);
-                for(var label:List.of("Routage et bus","Bus","Réglages avancés","Pose par sections","Pas en B · comme A","Pas en B · 2"))
+                for(var label:List.of("Routage et bus","Bus","Réglages avancés","Construire par étapes","Écart en B · comme A","Écart en B · 2"))
                     WorkbenchGameTest.click(game,label);
-                WorkbenchGameTest.scrollTo(game,w->w.getMessage().getString().equals("Pas en B · 3"));
+                WorkbenchGameTest.scrollTo(game,w->w.getMessage().getString().equals("Écart en B · 3"));
                 game.waitTicks(4);
                 game.takeScreenshot("route06d-spacing");
                 game.getInput().pressKey(InputConstants.KEY_F7);

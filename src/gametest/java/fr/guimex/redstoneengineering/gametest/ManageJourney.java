@@ -144,10 +144,10 @@ public final class ManageJourney implements FabricClientGameTest {
             game.waitFor(_->BusLibrary.selection()!=null,100);
             game.waitTicks(6);
             WorkbenchGameTest.click(game,"Bus");
-            WorkbenchGameTest.scrollTo(game,w->w.getMessage().getString().equals("Aperçu du retrait"));
+            WorkbenchGameTest.scrollTo(game,w->w.getMessage().getString().equals("Voir les blocs à retirer"));
             game.waitTicks(3);
             game.takeScreenshot("route06c-edit");
-            WorkbenchGameTest.click(game,"Aperçu du retrait");
+            WorkbenchGameTest.click(game,"Voir les blocs à retirer");
             game.waitTicks(12);
             game.takeScreenshot("route06c-preview");
             WorkbenchGameTest.click(game,"Confirmer");

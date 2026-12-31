@@ -217,8 +217,8 @@ final class BusSettings {
     private static String axis(Layout l) {
         return switch(l) {
             case RIGHT -> tr("Horizontal","Horizontal");
-            case UP -> tr("Vertical +Y","Vertical +Y");
-            case DOWN -> tr("Vertical −Y","Vertical −Y");
+            case UP -> tr("Vers le haut","Up");
+            case DOWN -> tr("Vers le bas","Down");
             case EAST -> "+X";
             case WEST -> "−X";
             case SOUTH -> "+Z";
@@ -356,7 +356,7 @@ final class BusSettings {
     private void clearCopy() { branch=null;copyText="";independent=false; }
 
     private void copySettings(Panel p) {
-        p.pair(tr("Sortie C visée","Aim at C"),()->{
+        p.pair(tr("Choisir la sortie C","Set output C"),()->{
             var pos=aim();
             if (pos==null) { p.message(tr("Vise un fil ou un support.","Aim at a wire or support."));return; }
             resetPorts();
@@ -382,9 +382,12 @@ final class BusSettings {
 
     void show(Panel p,BlockPos a,BlockPos b,BlockPos via) {
         p.heading(tr("Bus 3D · A vers B","3D bus · A to B"));
-        p.live(()->capacity(a,b));
+        if (a==null || b==null)
+            p.text(tr("Dans Zone, vise le bloc sous le premier fil. Fixe A au départ et B à l’arrivée.",
+                    "In Area, aim at the block under the first wire. Set A at the start and B at the end."));
+        if (advanced) p.live(()->capacity(a,b));
         p.primary(tr("Tracer le bus","Plan bus"),()->BuilderTools.planBus(p,0,false));
-        p.pair(tr("Empiler les bits","Stack bits"),()->{
+        p.pair(tr("Empiler les fils","Stack wires"),()->{
             resetPorts(); start=end=Layout.UP;pitch=2;stairs=true;mode=Mode.AUTO;BuilderTools.refresh(p);
         },branch!=null?tr("Copie · B + C","Copy · B + C"):tr("Sorties · ","Outputs · ")+(1+outlets.size()),()->{
             if(branch!=null){p.message(tr("Retire C pour répartir les bits.","Clear C to split bits."));return;}
@@ -406,16 +409,28 @@ final class BusSettings {
             resetBranch();
             finish(p,new Finish(Material.WOOL,DyeColor.LIGHT_GRAY));
         });
-        p.pair(tr("Largeur · ","Width · ")+width+" bits",()->{width(width>=LIMIT?1:width+1);BuilderTools.refresh(p);},
+        p.pair(tr("Fils · ","Wires · ")+width,()->{width(width>=LIMIT?1:width+1);BuilderTools.refresh(p);},
                 tr("Analyser","Analyze"),()->BuilderTools.planBus(p,0,true));
+        p.button(tr("Mode · ","Mode · ")+switch(mode) {
+            case AUTO -> "Auto";
+            case FIXED -> tr("Côté imposé","Fixed side");
+            case FAST -> tr("Rapide","Fast");
+            case SHORT -> tr("Court","Short");
+            case ORDERED -> tr("Ordonné","Ordered");
+            case BALANCED -> tr("Équilibré","Balanced");
+            case ECONOMY -> tr("Économe","Economy");
+            case COMPACT -> "Compact";
+            case MANUAL -> tr("Passage imposé","Manual waypoint");
+            case SYNC -> "Sync";
+        },()->{mode=next(mode);if(mode==Mode.SYNC)sync=true;BuilderTools.refresh(p);});
         p.pair("Auto",()->{
             auto();
             BuilderTools.refresh(p);
         },advanced?tr("Vue simple","Simple view"):tr("Réglages avancés","Advanced settings"),()->{advanced=!advanced;p.refresh();});
         if (outlets.isEmpty() && !showOutputs) copySettings(p);
         boolean auto=pitch==2 && start==Layout.RIGHT && end==Layout.RIGHT && mode==Mode.AUTO && branch==null && replace==null && outlets.isEmpty();
-        p.text(via!=null?tr("Passage · ","Waypoint · ")+via.toShortString():auto?tr("Le mod choisit le sens et l’écart. Vérifie les raccords.","Direction and spacing are automatic. Check each connection."):
-                "A · "+axis(start)+"   B · "+axis(end)+tr(" · pas "," · pitch ")+pitch);
+        p.text(via!=null?tr("Passage · ","Waypoint · ")+via.toShortString():auto?tr("Sens et espacement automatiques.","Automatic direction and spacing."):
+                "A · "+axis(start)+"   B · "+axis(end)+tr(" · écart "," · spacing ")+pitch);
         if (auto && a!=null && b!=null && via==null) p.button(tr("Détecter la largeur","Detect width"),()->suggestWidth(p,a,b));
         var style=overrides.getOrDefault(bit,base);
         p.pair("A · "+axis(start),()->{start=next(start);BuilderTools.refresh(p);},
@@ -423,16 +438,16 @@ final class BusSettings {
         if (advanced) {
             if (outlets.isEmpty()) {
                 if (a!=null && b!=null && width>BusPlanner.parallelWidth(a,b))
-                    p.text(tr("Pose par sections automatique","Automatic section building"));
-                else p.toggle(tr("Pose par sections","Build in sections"),
+                    p.text(tr("Construction par étapes activée","Automatic section building"));
+                else p.toggle(tr("Construire par étapes","Build in sections"),
                         progressive,()->{progressive=!progressive;BuilderTools.refresh(p);});
             }
             if (width>1 && outlets.isEmpty() && branch==null && via==null) {
                 if (end!=Layout.MATRIX && (progressive || a!=null && b!=null && width>BusPlanner.parallelWidth(a,b)))
-                    p.button(tr("Pas en B · ","Spacing at B · ")+(endPitch==0?tr("comme A","same as A"):endPitch),
+                    p.button(tr("Écart en B · ","Spacing at B · ")+(endPitch==0?tr("comme A","same as A"):endPitch),
                             ()->{endPitch=endPitch==16?0:Math.max(2,endPitch+1);progressive=true;BuilderTools.refresh(p);});
                 p.toggle(tr("Inverser l’ordre en B","Reverse order at B"),reverse,()->{ reverse=!reverse; BuilderTools.refresh(p); });
-                p.pair(tr("Port · ","Port · ")+port,()->{ port=(port+1)%width; p.refresh(); },
+                p.pair(tr("Fil · ","Wire · ")+port,()->{ port=(port+1)%width; p.refresh(); },
                         tr("Réinitialiser les extrémités","Reset endpoints"),()->{resetPorts(); BuilderTools.refresh(p);});
                 p.pair(tr("Désigner A","Pick A")+" "+port,()->pin(p,pinsA),
                         tr("Désigner B","Pick B")+" "+port,()->pin(p,pinsB));
@@ -454,19 +469,7 @@ final class BusSettings {
                 minOutput=minOutput%15+1;
                 BuilderTools.refresh(p);
             });
-            if (branch==null) p.toggle(tr("Aligner les délais","Match delays"),sync,()->{sync=!sync;if (!sync && mode==Mode.SYNC) mode=Mode.AUTO;BuilderTools.refresh(p);});
-            p.button(tr("Mode · ","Mode · ")+switch(mode) {
-                case AUTO -> "Auto";
-                case FIXED -> tr("Côté imposé","Fixed side");
-                case FAST -> tr("Rapide","Fast");
-                case SHORT -> tr("Court","Short");
-                case ORDERED -> tr("Ordonné","Ordered");
-                case BALANCED -> tr("Équilibré","Balanced");
-                case ECONOMY -> tr("Économe","Economy");
-                case COMPACT -> "Compact";
-                case MANUAL -> tr("Passage imposé","Manual waypoint");
-                case SYNC -> "Sync";
-            },()->{mode=next(mode);if(mode==Mode.SYNC)sync=true;BuilderTools.refresh(p);});
+            if (branch==null) p.toggle(tr("Synchroniser les fils","Sync wires"),sync,()->{sync=!sync;if (!sync && mode==Mode.SYNC) mode=Mode.AUTO;BuilderTools.refresh(p);});
         }
         palette(p,style);
         p.button(tr("Copier le bloc visé","Pick targeted block"),()->{
@@ -485,11 +488,7 @@ final class BusSettings {
             p.message(tr("Vise de la laine, du béton ou du verre coloré.","Aim at wool, concrete or stained glass."));
         });
         if (replace!=null) p.text(tr("Remplacement ciblé · ","Replace only · ")+replace.material()+" "+BuilderTools.dyeName(replace.color()));
-        if (!advanced) {
-            p.text(tr("Dans Zone, vise les supports du premier fil (bit 0). Marque A puis B. Les nouveaux supports reprennent la couleur du bus.",
-                    "In Area, aim at the supports for line 0. Set A, then B. New supports match the bus color."));
-            return;
-        }
+        if (!advanced) return;
         p.field(tr("Fils du bus (1–32 bits)","Bus lines (1–32 bits)"),""+width,3,s->{width(number(s));BuilderTools.clear();});
         p.pair(tr("Pas · ","Pitch · ")+pitch,()->{pitch=pitch%16+1;if(pitch<2)pitch=2;BuilderTools.refresh(p);},
                 tr("Colonnes · ","Columns · ")+columns,()->{columns=columns%Math.max(1,width)+1;BuilderTools.refresh(p);});

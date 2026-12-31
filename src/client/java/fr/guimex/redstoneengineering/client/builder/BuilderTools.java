@@ -380,29 +380,43 @@ public final class BuilderTools {
         if (server!=null) server.execute(()->ProgressiveBus.control(server,id,action));
     }
 
+    private static boolean showBuildDetails;
+
     private static String progress() {
         var job=ProgressiveBus.status();
         if (job==null) return "";
         String phase=switch(job.phase()) {
-            case RECOVER -> tr("Chantier sauvegardé","Saved build");
+            case RECOVER -> tr("Construction sauvegardée","Saved build");
             case RESTORE_READY -> tr("Vérifié","Checked");
-            case RESTORE -> tr("Restauration","Restoring");
+            case RESTORE -> tr("Retrait des blocs","Removing blocks");
             case PLAN -> tr("Calcul","Planning");
             case READY -> tr("Prêt","Ready");
-            case BUILD -> tr("Pose","Building");
+            case BUILD -> tr("Construction en cours","Building");
             case VERIFY -> tr("Contrôle","Checking");
             case DONE -> tr("Terminé","Finished");
             case STOPPED -> tr("Arrêté","Stopped");
         };
-        return phase+(job.paused()?tr(" en pause"," paused"):"")+" · "+job.checked()+" / "+job.cells()+tr(" cases"," cells")+" · "+job.completed()+"/"+job.sections()
-                +" sections · "+job.writes()+tr(" blocs"," blocks")+" · "+job.delay()+" RT";
+        String state=job.paused()?tr("En pause","Paused"):phase;
+        String placed=job.writes()+tr(" blocs posés"," blocks placed");
+        return switch(job.phase()) {
+            case BUILD -> state+" · "+(100L*job.checked()/Math.max(1,job.cells()))+" % · "+placed;
+            case RECOVER, RESTORE_READY, DONE -> state+" · "+placed;
+            case RESTORE -> state+" · "+job.writes()+tr(" blocs restants"," blocks left");
+            default -> state;
+        };
     }
 
     private static void chantier(Panel p,ProgressiveBus.Status job) {
-        p.heading(tr("Pose par sections","Build in sections"));
-        p.text(job.route());
+        p.heading(tr("Construction du bus","Bus construction"));
         p.live(BuilderTools::progress);
         long id=job.id();
+        p.button(showBuildDetails?tr("Masquer les détails","Hide details"):tr("Détails","Details"),
+                ()->{ showBuildDetails=!showBuildDetails; p.refresh(); });
+        if (showBuildDetails) {
+            p.text(job.route());
+            p.text(job.speed()+tr(" blocs/tick"," blocks/tick"));
+            if (job.delay()>0) p.text(tr("Délai du signal · ","Signal delay · ")+job.delay()+" RT");
+        }
         if (job.active() && !job.message().isEmpty()) p.text(job.message());
         if (!job.active()) {
             if (!job.message().isEmpty()) p.text(job.message());
@@ -412,22 +426,29 @@ public final class BuilderTools {
         if (job.phase()==ProgressiveBus.Phase.RECOVER) {
             p.primary(tr("Vérifier avant reprise","Check before resuming"),()->command(id,Action.CHECK));
             if (job.writes()>0) p.button(tr("Vérifier avant retrait","Check before removal"),()->command(id,Action.REVIEW_RESTORE));
-            p.button(tr("Oublier la reprise et garder les blocs","Forget progress and keep blocks"),()->command(id,Action.CANCEL));
+            p.button(tr("Garder les blocs sans reprendre","Keep blocks and discard progress"),()->command(id,Action.CANCEL));
             return;
         }
         if (job.phase()==ProgressiveBus.Phase.RESTORE_READY) {
-            p.text(tr("Remettre de l’air à la place des blocs posés ?","Replace the placed blocks with air?"));
+            p.text(tr("Retirer les blocs posés par le mod ?","Remove the blocks placed by the mod?"));
             p.primary(tr("Retirer ces blocs","Remove these blocks"),()->command(id,Action.RESTORE));
         } else if (job.phase()==ProgressiveBus.Phase.READY) {
-            p.text(tr("Zone libre · sortie prévue ","Clear area · predicted output ")+job.power()
-                    +tr(" pour une entrée de 15. Restauration par section."," for input 15. Undo by section."));
+            p.text(tr("Signal prévu en sortie · ","Expected output strength · ")+job.power()
+                    +tr(" pour une entrée de 15."," with an input of 15."));
             p.primary(tr("Confirmer la construction","Confirm construction"),()->command(id,Action.CONFIRM));
         } else p.button(job.paused()?tr("Reprendre","Resume"):tr("Pause","Pause"),
                 ()->command(id,job.paused()?Action.RESUME:Action.PAUSE));
-        p.button(tr("Vitesse · ","Speed · ")+job.speed()+tr(" blocs/tick"," blocks/tick"),()->command(id,Action.SPEED));
-        p.button(tr("Arrêter le chantier","Cancel build"),()->command(id,Action.CANCEL));
-        p.text(tr("L’arrêt conserve les blocs déjà posés. Utilise Annuler pour les retirer.",
-                "Stopping keeps placed blocks. Use Undo to remove them."));
+        p.button(tr("Vitesse · ","Speed · ")+switch(job.speed()) {
+            case 16 -> tr("Très lente","Very slow");
+            case 32 -> tr("Lente","Slow");
+            case 64 -> tr("Normale","Normal");
+            case 128 -> tr("Rapide","Fast");
+            default -> job.speed()+tr(" blocs/tick"," blocks/tick");
+        },()->command(id,Action.SPEED));
+        p.button(tr("Arrêter et garder les blocs","Stop and keep blocks"),()->command(id,Action.CANCEL));
+        if (job.phase()==ProgressiveBus.Phase.BUILD)
+            p.text(tr("Après l’arrêt, utilise Annuler pour retirer les blocs.",
+                    "After stopping, use Undo to remove the blocks."));
     }
 
     public static void routes(Panel p) {
@@ -478,7 +499,7 @@ public final class BuilderTools {
             p.text(tr("Sans fiche, indique A, B, largeur et pas.","For unrecorded lines, set A, B, width and spacing."));
         } else {
             p.heading(tr("Modifier le bus sélectionné","Edit selected bus"));
-            p.pair(tr("Aperçu du retrait","Preview removal"),()->{
+            p.pair(tr("Voir les blocs à retirer","Preview blocks to remove"),()->{
                 editing=-editing;
                 send(p,Tool.BUS,false,null,busSettings.snapshot(0,false));
                 editing=-editing;
