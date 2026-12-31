@@ -455,14 +455,23 @@ public final class BusPlanner {
         return compute(a,b,via,false,0,0);
     }
 
+    // Sans déplacement horizontal, l’axe des bits indique la droite du montage.
+    private @NonNull Direction towerForward() {
+        return switch(config.start) {
+            case NORTH, EAST, SOUTH, WEST -> Direction.valueOf(Objects.requireNonNull(config.start.name())).getCounterClockWise();
+            default -> Direction.EAST;
+        };
+    }
+
     private Plan compute(BlockPos a,BlockPos b,BlockPos via,boolean parallel,int offset,int exitOffset) {
         if (!config.valid() || a.equals(Objects.requireNonNull(b))) return fail(0,"markers");
         var right=right(a,b);
         if (config.branch==null && config.start==config.end && a.getX()==b.getX() && a.getZ()==b.getZ()
-                && config.start==Layout.RIGHT) {
+                && config.start!=Layout.UP && config.start!=Layout.DOWN && config.start!=Layout.MATRIX) {
+            var facing=towerForward();
             for (int bit=0;bit<config.width;bit++) {
-                access.add(port(a,config.start,bit,config,right).west());
-                access.add(port(b,config.end,bit,config,right).east());
+                access.add(port(a,config.start,bit,config,right).relative(facing.getOpposite()));
+                access.add(port(b,config.end,bit,config,right).relative(facing));
             }
         }
         for (int bit=0;bit<config.width;bit++) {
@@ -806,12 +815,18 @@ public final class BusPlanner {
         int height=Math.abs(end.getY()-start.getY());
         if (height<3 || height>MAX_CELLS-cells) return List.of();
         int rise=Integer.signum(end.getY()-start.getY());
-        int flights=((height+11)/12)|1;
+        // Deux volées de quatre à douze marches peuvent partager un seul palier.
+        boolean bridge=rise<0 && config.mode==Mode.COMPACT && height>12 && height<=24 && height%4==0;
+        int flights=bridge?2:((height+11)/12)|1;
         var path=new ArrayList<BlockPos>();
         path.add(start);
         for (int f=0;f<flights;f++) {
             int steps=height/flights+(f<height%flights?1:0);
-            Direction out=f%2==0?Direction.EAST:Direction.WEST;
+            if (bridge) {
+                int upper=4*((height+7)/8);
+                steps=f==0?upper:height-upper;
+            }
+            Direction out=f%2==0?towerForward():towerForward().getOpposite();
             int turns=(steps+3)/4;
             // Un tour rectangulaire si la hauteur ne se décompose pas en 3 et 4.
             int width=steps==5?2:1;
@@ -822,7 +837,17 @@ public final class BusPlanner {
                 flats-=level;
                 for (int i=0;i<2*width+2;i++) {
                     Direction d=i<width?out:i==width?side:i<=2*width?out.getOpposite():side.getOpposite();
-                    path.add(path.getLast().relative(Objects.requireNonNull(d)).above(i<level?0:rise));
+                    boolean exit=rise<0 && f==flights-1;
+                    if (exit) {
+                        // La dernière poudre doit pointer vers la lampe en aval.
+                        var forward=towerForward();
+                        d=i==0?side:i<=width?forward.getOpposite():i==width+1?side.getOpposite():forward;
+                        // Revenir de deux cases sur l’axe après le palier unique.
+                        if (bridge && t==0 && i==1) d=forward;
+                    }
+                    // Descendre avant le retour sous le palier pour garder deux niveaux libres.
+                    boolean flatStep=exit?i>=2 && i<2+level:i<level;
+                    path.add(path.getLast().relative(Objects.requireNonNull(d)).above(flatStep?0:rise));
                 }
             }
             if (f+1<flights) {
@@ -943,7 +968,7 @@ public final class BusPlanner {
         boolean direct=config.stairs && !flat && !branch && config.branch==null
                 && ports.containsKey(start) && ports.containsKey(end);
         if (direct && end.getY()-start.getY()>run && (start.getX()==end.getX() || start.getZ()==end.getZ())) {
-            var forward=right(start,end).getCounterClockWise();
+            var forward=run==0?towerForward():right(start,end).getCounterClockWise();
             if (run>0 && run<MAX_CELLS-cells) {
                 var foot=end.atY(start.getY());
                 var climb=ladder(foot,end,bit,forward);
@@ -959,16 +984,17 @@ public final class BusPlanner {
                         return path;
                     }
                 }
-            } else if (config.finish(bit).material()==Material.GLASS || config.width>1 && config.pitch==2) {
+            } else if (config.mode==Mode.COMPACT || config.finish(bit).material()==Material.GLASS || config.width>1 && config.pitch==2) {
                 var climb=ladder(start,end,bit,forward);
                 if (!climb.isEmpty()) return climb;
             }
         }
         if (config.stairs && !flat && start.getX()==end.getX() && start.getZ()==end.getZ()) {
-            var path=spiral(start,end,bit,zFirst?Direction.NORTH:Direction.SOUTH);
+            var forward=towerForward();
+            var path=spiral(start,end,bit,zFirst?forward.getCounterClockWise():forward.getClockWise());
             if (!path.isEmpty()) return path;
             if (direct) {
-                var climb=ladder(start,end,bit,Direction.EAST);
+                var climb=ladder(start,end,bit,forward);
                 if (!climb.isEmpty()) return climb;
             }
         }

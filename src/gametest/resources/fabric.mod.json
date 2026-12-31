@@ -63,6 +63,7 @@
       "fr.guimex.redstoneengineering.gametest.RouteDiagnosticsJourney",
       "fr.guimex.redstoneengineering.gametest.PairedBusJourney",
       "fr.guimex.redstoneengineering.client.builder.ConstructionDetailsJourney",
+      "fr.guimex.redstoneengineering.builder.StructureJourney",
       "fr.guimex.redstoneengineering.gametest.RouteSelectionJourney",
       "fr.guimex.redstoneengineering.client.builder.RouteTimingJourney",
       "fr.guimex.redstoneengineering.gametest.Bus3DJourney",
