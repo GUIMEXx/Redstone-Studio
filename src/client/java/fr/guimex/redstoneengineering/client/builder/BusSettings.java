@@ -75,6 +75,8 @@ final class BusSettings {
         progressive=false;
     }
 
+    void retryMode() { mode=Mode.AUTO; }
+
     void auto() {
         ascent=descent=Vertical.AUTO;
         start=end=Layout.RIGHT;
@@ -128,9 +130,11 @@ final class BusSettings {
                 branch==null?BusCopy.ALL:BusCopy.parse(copyText,independent),ascent,descent);
     }
     void width(int bits) {
-        if (width!=bits) resetPorts();
+        if (width!=bits || this==BuilderTools.settings() && bits!=BuilderTools.routeBits()) {
+            resetPorts();
+            if (this==BuilderTools.settings()) BuilderTools.clear();
+        }
         width=bits;
-        if (Wrench.mode==Wrench.Mode.ROUTE) Wrench.bus=bits-1;
         bit=-1;
     }
     void resetBranch() { pickingOutputs=false;clearCopy();replace=null;outlets.clear();custom=null;showOutputs=alternating=false; }
@@ -613,7 +617,7 @@ final class BusSettings {
             finish(p,new Finish(Material.WOOL,DyeColor.LIGHT_GRAY));
         });
         p.button(tr("Analyser","Analyze"),()->BuilderTools.planBus(p,0,true));
-        p.button(tr("Mode · ","Mode · ")+switch(mode) {
+        p.hint(tr("Mode · ","Mode · ")+switch(mode) {
             case AUTO -> "Auto";
             case FIXED -> tr("Côté imposé","Fixed side");
             case FAST -> tr("Rapide","Fast");
@@ -624,6 +628,13 @@ final class BusSettings {
             case COMPACT -> "Compact";
             case MANUAL -> tr("Passage imposé","Manual waypoint");
             case SYNC -> "Sync";
+        },switch(mode) {
+            case FAST -> tr("Réduit le délai du bit le plus lent.","Minimizes the slowest bit’s delay.");
+            case SHORT -> tr("Réduit la longueur totale.","Reduces total length.");
+            case ORDERED -> tr("Favorise les lignes groupées avec peu de virages.","Groups lines and limits turns.");
+            case ECONOMY -> tr("Économise les blocs, la poudre et les répéteurs.","Saves blocks, dust and repeaters.");
+            case COMPACT -> tr("Réduit l’espace occupé.","Reduces the space used.");
+            default -> tr("Clique pour changer la priorité du trajet.","Click to change the routing priority.");
         },()->{mode=next(mode);if(mode==Mode.SYNC)sync=true;BuilderTools.refresh(p);});
         if (advanced && stairs) {
             p.hint(tr("Montée · ","Ascent · ")+structure(ascent,true),tr("Les marches superposées utilisent du verre de même couleur.","Stacked steps use matching stained glass."),()->{ascent=next(ascent);BuilderTools.refresh(p);});

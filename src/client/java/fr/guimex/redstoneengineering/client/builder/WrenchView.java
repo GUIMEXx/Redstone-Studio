@@ -84,7 +84,7 @@ final class WrenchView {
         var f = c.font;
         if ((mode==Mode.ROUTE || mode==Mode.SELECT) && (!modeWheel || !large)) {
             var settings=BuilderTools.settings();
-            int bits=mode==Mode.ROUTE?bus+1:settings.bits();
+            int bits=BuilderTools.routeBits();
             var stack=settings.blockIcon();
             String title=mode.title()+" · "+bits+(bits==1?" bit":" bits")+"   "+BuilderTools.points();
             String controls=tr("Gauche A · Droit B · Maj + droit C","Left A · Right B · Shift + right C");
@@ -119,7 +119,7 @@ final class WrenchView {
             }
             case COPY -> "#" + BuilderTools.templateSlot() + " · " + BuilderTools.rotation() + "° "
                     + (BuilderTools.mirrored() ? "↔ " : "") + BuilderTools.templateName();
-            case ROUTE -> (bus == 0 ? tr("Trajet", "Path") : "Bus " + (bus+1) + " bits") + " · "+BuilderTools.routeLabel();
+            case ROUTE -> (BuilderTools.routeBits()==1 ? tr("Trajet", "Path") : "Bus " + BuilderTools.routeBits() + " bits") + " · "+BuilderTools.routeLabel();
             case ROM -> RomWrench.caption();
         };
         if ((mode == Mode.BUILD || mode == Mode.TUNE) && DiodeControls.locked && !detail(item).isEmpty())

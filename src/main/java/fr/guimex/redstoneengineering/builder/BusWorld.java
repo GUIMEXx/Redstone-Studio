@@ -419,6 +419,7 @@ final class BusWorld implements BusPlanner.Space {
                 bit++;
                 if (count>=192 || slice.timeUp()) slice.pauseLine(bit-1);
             }
+            slice.describe(towers,config.structure(dy)==BusPlanner.Vertical.AUTO?(dy>0?"glass":"spiral"):config.structure(dy).name());
             bases.addAll(signals);
             for (var edit:bases) guard.remove(edit.pos());
             String report=config.width()+" bits · "+signals.size()+tr(" cases · "," cells · ")+relays+
@@ -615,10 +616,12 @@ final class BusWorld implements BusPlanner.Space {
         int priority=request.options().priority();
         var slices=BusPlanner.Slices.current();
         int rise=b.getY()-a.getY();
+        if (slices!=null) slices.layout(config);
         if (slices!=null && !slices.tried && !mapped && !relaxed && via==null && config.width()>1
-                && config.mode()==BusPlanner.Mode.AUTO && config.stairs() && config.branch()==null && !config.split()
-                && config.start()==config.end() && config.ascent()==BusPlanner.Vertical.AUTO
-                && rise>Math.max(14,Math.max(Math.abs(a.getX()-b.getX()),Math.abs(a.getZ()-b.getZ())))) {
+                && (config.mode()==BusPlanner.Mode.AUTO || rise<0 && (config.mode().ranked() || config.mode()==BusPlanner.Mode.FIXED))
+                && config.stairs() && config.branch()==null && !config.split()
+                && config.start()==config.end() && config.structure(rise)==BusPlanner.Vertical.AUTO
+                && Math.abs(rise)>Math.max(14,Math.max(Math.abs(a.getX()-b.getX()),Math.abs(a.getZ()-b.getZ())))) {
             slices.tried=true;
             slices.calculation=new Calculation(a,b,slices);
             return slices.calculation.advance();
@@ -722,12 +725,15 @@ final class BusWorld implements BusPlanner.Space {
                     slice.pauseLine(plan.failed());
                 }
             }
+            if (draft.lane==0 && draft.index==0) slice.describe(plan,a.getY()>b.getY()?"spiral":"glass");
             slice.preparing();
             return draft.advance(plan,"",slice);
         }
     }
 
     private Result previewPlan(BusPlanner.Plan plan,String variants) {
+        var active=BusPlanner.Slices.current();
+        if (active!=null) active.describe(plan,config.structure(request.b().getY()-request.a().getY()).name());
         return new Draft().advance(plan,variants,null);
     }
 

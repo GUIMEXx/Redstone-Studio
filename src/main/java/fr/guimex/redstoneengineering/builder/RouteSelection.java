@@ -41,44 +41,63 @@ final class RouteSelection {
     }
 
     static Metrics measure(Plan plan,Space space) {
-        if (!plan.valid() || plan.lines().isEmpty()) throw new IllegalArgumentException("Invalid route");
-        var first=plan.lines().getFirst().path();
-        boolean alongX=BusPlanner.right(first.getFirst(),first.getLast()).getAxis()==Direction.Axis.Z;
-        var sections=new HashMap<Integer,Section>();
-        var occupied=new HashMap<BlockPos,Integer>();
-        int risks=0,delay=0,length=0,repeaters=0,turns=0,resources=0;
-        for (var line:plan.lines()) {
-            delay=Math.max(delay,line.ticks());
-            length+=line.path().size();
-            repeaters+=line.delays().size();
-            BlockPos previous=null,step=null;
-            for (int i=0;i<line.path().size();i++) {
-                var p=line.path().get(i);
-                if (previous!=null) {
-                    var next=p.subtract(Objects.requireNonNull(previous));
-                    if (step!=null && !next.equals(step)) turns++;
-                    step=next;
-                }
-                previous=p;
-                if (occupied.putIfAbsent(p,line.bit())!=null) continue; // départ commun B/C
-                if (space.previewCoupling()) {
-                    for (var d:Direction.Plane.HORIZONTAL) for (int dy=-1;dy<=1;dy++) {
-                        var neighbor=p.relative(Objects.requireNonNull(d)).above(dy);
-                        if (occupied.getOrDefault(neighbor,line.bit())!=line.bit()) risks++;
+        return new Measurement(plan).advance(space,null);
+    }
+
+    /** Le curseur reste sur la première cellule qui n'a pas encore été comptée. */
+    static final class Measurement {
+        final Plan plan;
+        private final boolean alongX;
+        private final Map<Integer,Section> sections=new HashMap<>();
+        private final Map<BlockPos,Integer> occupied=new HashMap<>();
+        private int risks,delay,length,repeaters,turns,resources,lane,i;
+        private BlockPos previous,step;
+
+        Measurement(Plan plan) {
+            if (!plan.valid() || plan.lines().isEmpty()) throw new IllegalArgumentException("Invalid route");
+            this.plan=plan;
+            var first=plan.lines().getFirst().path();
+            alongX=BusPlanner.right(first.getFirst(),first.getLast()).getAxis()==Direction.Axis.Z;
+        }
+
+        Metrics advance(Space space,Slices slice) {
+            for (;lane<plan.lines().size();lane++,i=0) {
+                var line=plan.lines().get(lane);
+                for (;i<line.path().size();i++) {
+                    if (slice!=null) slice.checkpoint(line.bit());
+                    if (i==0) {
+                        delay=Math.max(delay,line.ticks());
+                        length+=line.path().size();
+                        repeaters+=line.delays().size();
+                        previous=step=null;
                     }
+                    var p=line.path().get(i);
+                    if (previous!=null) {
+                        var next=p.subtract(Objects.requireNonNull(previous));
+                        if (step!=null && !next.equals(Objects.requireNonNull(step))) turns++;
+                        step=next;
+                    }
+                    previous=p;
+                    if (occupied.putIfAbsent(p,line.bit())!=null) continue; // départ commun B/C
+                    if (space.previewCoupling()) {
+                        for (var d:Direction.Plane.HORIZONTAL) for (int dy=-1;dy<=1;dy++) {
+                            var neighbor=p.relative(Objects.requireNonNull(d)).above(dy);
+                            if (occupied.getOrDefault(neighbor,line.bit())!=line.bit()) risks++;
+                        }
+                    }
+                    risks+=space.risks(line,i);
+                    resources+=space.resources(line,i);
+                    sections.computeIfAbsent(alongX?p.getX():p.getZ(),_->new Section())
+                            .add(alongX?p.getZ():p.getX(),p.getY());
                 }
-                risks+=space.risks(line,i);
-                resources+=space.resources(line,i);
-                sections.computeIfAbsent(alongX?p.getX():p.getZ(),_->new Section())
-                        .add(alongX?p.getZ():p.getX(),p.getY());
             }
+            long volume=0,spread=0;
+            for (var section:sections.values()) {
+                volume+=section.width()*section.levels();
+                spread+=section.width()+section.levels()-3;
+            }
+            return new Metrics(risks,delay,length,repeaters,turns,volume,resources,spread);
         }
-        long volume=0,spread=0;
-        for (var section:sections.values()) {
-            volume+=section.width()*section.levels();
-            spread+=section.width()+section.levels()-3;
-        }
-        return new Metrics(risks,delay,length,repeaters,turns,volume,resources,spread);
     }
 
     static Plan choose(Plan a,Plan b,Mode mode,Space space) {
@@ -95,7 +114,7 @@ final class RouteSelection {
         return order<=0?a:b;
     }
 
-    private static int compareGeometry(Plan a,Plan b) {
+    static int compareGeometry(Plan a,Plan b) {
         int order=Integer.compare(a.lines().size(),b.lines().size());
         for (int j=0;order==0 && j<a.lines().size();j++) {
             var left=a.lines().get(j);

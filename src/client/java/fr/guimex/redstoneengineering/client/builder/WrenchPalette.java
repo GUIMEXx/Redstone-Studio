@@ -70,7 +70,7 @@ final class WrenchPalette extends Screen {
         for(int i=0;i<8;i++) {
             int slot=i;
             choice(8+i*33,142,31,i==0?tr("Fil","Wire"):""+(i+1),
-                    Wrench.mode==Mode.ROUTE && Wrench.bus==i,()->Wrench.select(Mode.ROUTE,slot));
+                    Wrench.mode==Mode.ROUTE && BuilderTools.routeBits()==i+1,()->Wrench.select(Mode.ROUTE,slot));
         }
         choice(8,185,86,tr("Inspecteur","Inspector"),false,inspect);
         choice(96,185,86,tr("Instruments","Instruments"),false,instruments);

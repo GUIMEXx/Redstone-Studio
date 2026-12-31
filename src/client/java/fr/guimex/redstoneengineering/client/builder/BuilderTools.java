@@ -144,6 +144,10 @@ public final class BuilderTools {
         return (b == null ? "A" : routeLabel()) + (preset.isEmpty() ? "" : " · " + preset);
     }
 
+    private static String initialMode="";
+    private static int activeBits;
+    static int routeBits() { return activeBits==0?busSettings.bits():activeBits; }
+
     static String routeLabel() { return busSettings.outputC()==null?"A → B":"A → B + C"; }
 
     static String selectionSummary() {
@@ -230,13 +234,15 @@ public final class BuilderTools {
         if (before == revision) return;
         if (route && bits > 0) { width = bits; lane = 0; }
         if (route) {
-            if (bits>0) busSettings.width(bits);
+            busSettings.width(Math.max(1,bits));
             planBus(panel,bits==0?1:bits,false);
         } else send(panel,Tool.COPY,false);
     }
 
     static void clear() {
         resume=null;
+        activeBits=0;
+        initialMode="";
         stats=null;
         expandedReport=false;
         retryAuto=false;
@@ -523,7 +529,10 @@ public final class BuilderTools {
                     stats.low()==stats.high()?tr("Bits synchronisés","Bits in sync"):tr("Délais différents","Different delays"));
         if (cfg.branch()!=null) p.text(cfg.copy().mapping(cfg.width()));
         p.button((expandedReport?"− ":"+ ")+BusSettings.text("details"),()->{expandedReport=!expandedReport;p.refresh();});
-        if (expandedReport) p.text(report);
+        if (expandedReport) {
+            p.text(report);
+            if (!details.isEmpty() && contacts.isEmpty()) copyDetails(p);
+        }
         if (contacts.isEmpty()) {
             p.primary(BusSettings.text("build"),()->{if (pending!=null) send(p,Tool.BUS,true);});
             p.pair(tr("Modifier","Edit"),()->{clear();p.tab(0);},tr("Abandonner","Discard"),()->{clear();p.tab(2);});
@@ -627,6 +636,13 @@ public final class BuilderTools {
                 +tr(" cases. Découpe la zone."," cells. Split the area.");
     }
 
+    private static void copyDetails(Panel p) {
+        p.button(tr("Copier les détails","Copy details"),()->{
+            Minecraft.getInstance().keyboardHandler.setClipboard(Objects.requireNonNull(details));
+            p.message(tr("Détails copiés.","Details copied."));
+        });
+    }
+
     private static void selection(Panel p, boolean build) {
         if (build && !volumeWarning().isEmpty()) p.text(volumeWarning());
         boolean organized=!build && pending!=null && stats!=null;
@@ -640,10 +656,7 @@ public final class BuilderTools {
         }
         if (!details.isEmpty()) {
             p.button(tr("Modifier le trajet","Edit route"),()->{clear();p.tab(1);});
-            p.button(tr("Copier les détails","Copy details"),()->{
-                Minecraft.getInstance().keyboardHandler.setClipboard(Objects.requireNonNull(details));
-                p.message(tr("Détails copiés.","Details copied."));
-            });
+            copyDetails(p);
         }
         if (pending==null && !ghosts.isEmpty()) p.button(tr("Fermer l’aperçu","Close preview"),()->refresh(p));
         if (pending != null && !contacts.isEmpty()) {
@@ -652,6 +665,7 @@ public final class BuilderTools {
                 var axes=report.split(" · ",4);
                 if (axes.length>=3) p.text(axes[1]+" · "+axes[2]);
             }
+            p.text(tr("Vert · raccordement prévu.","Green · intended connection."));
             p.heading(tr("Contacts à confirmer","Confirm connections")+" · "+contacts.size());
             p.text((contactIndex+1)+"/"+contacts.size()+" · Bit "+c.bit()+" · "+c.wire().toShortString()
                     +(c.wire().equals(c.neighbor())?tr(" · poudre réutilisée"," · reused dust"):" → "+(c.otherBit()<0?"":"Bit "+c.otherBit()+" · ")+c.neighbor().toShortString()));
@@ -683,7 +697,11 @@ public final class BuilderTools {
         if (!contacts.isEmpty() && !organized) p.text(report);
         p.pair(tr("Fixer A", "Set A"), () -> mark(p, true), tr("Fixer B", "Set B"), () -> mark(p, false));
         if (!build && retryAuto && a!=null && b!=null)
-            p.button(tr("Réessayer en Auto","Retry on Auto"),()->{busSettings.auto();planBus(p,0,false);});
+            p.hint(tr("Réessayer en Auto","Retry on Auto"),
+                    tr("Seule la priorité du trajet change.","Only the routing priority changes."),()->{
+                busSettings.retryMode();
+                planBus(p,activeBits,false);
+            });
         if (!build && pending==null) {
             if (a!=null && b!=null) {
                 int bits=busSettings.snapshot(0,false).width();
@@ -849,7 +867,7 @@ public final class BuilderTools {
         }
         var pattern = tool == Tool.COPY ? new Stencil.Pattern(library.get(key(), ""), turns, mirror, columns, rows) : null;
         var request = new Request(player.getUUID(), level.dimension(), a, b == null ? a : b, tool,
-                output, delay, subtract, dye, width, tr("fr", "en").equals("fr"), pattern, second,
+                output, delay, subtract, dye, config==null?width:config.width(), tr("fr", "en").equals("fr"), pattern, second,
                 tool == Tool.WORD ? bits : "", new BuilderServer.Options(lane, priority, via, tool==Tool.ROUTE || config!=null ? avoid : null,config,config==null?java.util.Set.of():blocked,
                         config==null || config.width()==1 || config.audit()?BuilderServer.Pins.EMPTY:via==null?busSettings.outputPins(a,b,config):busSettings.pins(),
                         config!=null && !config.audit() && second==null && busSettings.progressive(),
@@ -866,7 +884,13 @@ public final class BuilderTools {
             p.message(tr("Vérifie l’aperçu puis confirme.", "Review the preview, then confirm."));
             return;
         }
+        String initial=retryAuto && !initialMode.isEmpty()?initialMode:config==null?"":config.mode().name();
         clear();
+        initialMode=initial;
+        if (config!=null && !confirm) {
+            activeBits=config.width();
+            blocked=request.options().blocked();
+        }
         long revisionSent = revision;
         long expectedRights = Permissions.revision();
         rights = expectedRights;
@@ -892,6 +916,18 @@ public final class BuilderTools {
                             return;
                         }
                         if (slices==null) return;
+                        var status=switch(slices.phase()) {
+                            case 0 -> tr("Analyse de la zone…","Checking the area…");
+                            case 1 -> tr("Recherche du passage…","Finding a path…");
+                            case 2 -> tr("Planification des bits…","Planning bits…");
+                            case 3 -> tr("Optimisation du trajet…","Optimizing the route…");
+                            case 4 -> tr("Synchronisation électrique…","Synchronizing signals…");
+                            default -> tr("Vérification finale…","Final checks…");
+                        };
+                        if (!status.equals(report)) {
+                            report=status;
+                            if (client.gui.screen()==p) p.refresh();
+                        }
                         resume=this;
                     });
                 });
@@ -920,7 +956,7 @@ public final class BuilderTools {
                 } else if (confirm && BusLibrary.selection()==null) editing=0;
                 previewTick = player.tickCount;
                 token = reply.token();
-                if (slices!=null && request.options().edit()==0 && token==0 && config!=null) {
+                if (slices!=null && request.options().edit()==0 && config!=null) {
                     var start=request.a();
                     var end=request.b();
                     details="A ("+label(start)+") B ("+label(end)+")"+
@@ -929,9 +965,20 @@ public final class BuilderTools {
                             "\n"+config.mode()+" · "+config.width()+" bits · "+config.start()+" → "+config.end()+
                             tr(" · écart "," · spacing ")+config.pitch()+"\n"+report+
                             "\n"+slices.expanded()+tr(" positions explorées"," positions explored")+" · "+slices.steps()+tr(" étapes"," steps");
-                    retryAuto=request.second()==null && config.width()>1
+                    long between=reply.contacts().stream().filter(c->c.otherBit()>=0).count();
+                    long reuse=reply.contacts().stream().filter(c->c.otherBit()<0 && c.wire().equals(c.neighbor())).count();
+                    details+="\nC="+config.branch()+" width="+config.width()+" planned="+(token==0?"—":slices.planned()==0?config.width():slices.planned())
+                            +" layout="+slices.layout()+" mode="+initialMode+" → "+config.mode()+" sync="+config.sync()+" min="+config.minOutput()
+                            +" reverse="+request.options().pins().reverse()+" via="+request.options().via()+"\n"+config.base()+" "+config.overrides()+" outputs="+config.outlets()+" copy="+config.copy()
+                            +"\nvertical="+config.ascent()+"/"+config.descent()+" path="+slices.geometry()
+                            +" sections="+(slices.sections()==0?"—":slices.sections())+" rejected="+slices.rejections()
+                            +"\ntotal µs="+(slices.searchNanos()+slices.previewNanos())/1000+" max µs="+slices.peakNanos()/1000
+                            +" >3ms="+slices.overruns()+"\nports="+reply.connections().size()+" contacts="+reply.contacts().size()
+                            +" inter-bit="+between+" reused="+reuse+" external="+(reply.contacts().size()-between-reuse);
+                    retryAuto=token==0 && request.second()==null && config.width()>1
                             && config.mode()!=fr.guimex.redstoneengineering.builder.BusPlanner.Mode.AUTO;
                 }
+                if (token==0 && !retryAuto) activeBits=0;
                 stats=reply.stats();
                 expandedReport=false;
                 pending = token == 0 ? null : request;
