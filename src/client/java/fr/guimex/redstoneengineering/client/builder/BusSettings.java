@@ -217,12 +217,12 @@ final class BusSettings {
     private static String axis(Layout l) {
         return switch(l) {
             case RIGHT -> tr("Horizontal","Horizontal");
-            case UP -> tr("Vers le haut","Up");
-            case DOWN -> tr("Vers le bas","Down");
-            case EAST -> "+X";
-            case WEST -> "−X";
-            case SOUTH -> "+Z";
-            case NORTH -> "−Z";
+            case UP -> tr("↑ Haut","↑ Up");
+            case DOWN -> tr("↓ Bas","↓ Down");
+            case EAST -> tr("→ Est","→ East");
+            case WEST -> tr("← Ouest","← West");
+            case SOUTH -> tr("Sud","South");
+            case NORTH -> tr("Nord","North");
             case MATRIX -> tr("Matrice","Matrix");
         };
     }
@@ -283,9 +283,9 @@ final class BusSettings {
     }
 
     private void palette(Panel p,Finish style) {
-        p.pair(tr("Tout le bus","Whole bus"),()->{bit=-1;pickingBit=false;p.refresh();},
+        if (advanced || bit>=0) p.pair(tr("Tout le bus","Whole bus"),()->{bit=-1;pickingBit=false;p.refresh();},
                 bit<0?tr("Choisir un bit","Choose bit"):"Bit "+bit,()->{pickingBit=!pickingBit;p.refresh();});
-        if (pickingBit) {
+        if (pickingBit && (advanced || bit>=0)) {
             var bits=new ArrayList<Panel.Choice>();
             for (int i=firstBit;i<Math.min(width,firstBit+8);i++) {
                 int n=i;
@@ -356,6 +356,7 @@ final class BusSettings {
     private void clearCopy() { branch=null;copyText="";independent=false; }
 
     private void copySettings(Panel p) {
+        if (branch==null) p.text(tr("Pour envoyer aussi le signal ailleurs, vise une sortie C.","To send the signal to a second output, aim at C."));
         p.pair(tr("Choisir la sortie C","Set output C"),()->{
             var pos=aim();
             if (pos==null) { p.message(tr("Vise un fil ou un support.","Aim at a wire or support."));return; }
@@ -380,13 +381,33 @@ final class BusSettings {
         return tr("Vérifie les bits de C, sans doublons, à partir de 0.","Check C bits, starting at 0, without duplicates.");
     }
 
+    boolean advanced() { return advanced; }
+
+    private void selectMode(Panel p,Mode choice) {
+        mode=choice;
+        BuilderTools.refresh(p);
+    }
+
     void show(Panel p,BlockPos a,BlockPos b,BlockPos via) {
-        p.heading(tr("Bus 3D · A vers B","3D bus · A to B"));
+        p.heading(tr("Départ et arrivée","Start and end"));
         if (a==null || b==null)
-            p.text(tr("Dans Zone, vise le bloc sous le premier fil. Fixe A au départ et B à l’arrivée.",
-                    "In Area, aim at the block under the first wire. Set A at the start and B at the end."));
+            p.text(a==null?tr("Vise le premier bloc du bus, puis choisis A.","Aim at the first block and set A."):
+                    tr("Vise le dernier bloc du bus, puis choisis B.","Aim at the last block and set B."));
+        p.pair(tr("Départ A","Start A")+(a==null?"":" ✓"),()->BuilderTools.mark(p,true),
+                tr("Arrivée B","End B")+(b==null?"":" ✓"),()->BuilderTools.mark(p,false));
         if (advanced) p.live(()->capacity(a,b));
         p.primary(tr("Tracer le bus","Plan bus"),()->BuilderTools.planBus(p,0,false));
+        if (a!=null && b!=null)
+            p.text(tr("Vérifie le tracé avant de construire.","Check the preview before building."));
+        p.heading(tr("Nombre de bits · ","Bit count · ")+width);
+        p.pair("−",()->{if(width>1){width(width-1);BuilderTools.refresh(p);}},
+                "+",()->{if(width<LIMIT){width(width+1);BuilderTools.refresh(p);}});
+        if (!advanced) {
+            var sizes=new ArrayList<Panel.Choice>();
+            for (int n:new int[]{1,4,8,16,32})
+                sizes.add(new Panel.Choice(""+n,ItemStack.EMPTY,width==n,()->{width(n);BuilderTools.refresh(p);}));
+            p.choices(sizes,5,false);
+        }
         p.pair(tr("Empiler les bits","Stack bits"),()->{
             resetPorts(); start=end=Layout.UP;pitch=2;stairs=true;mode=Mode.AUTO;BuilderTools.refresh(p);
         },branch!=null?tr("Copie · B + C","Copy · B + C"):tr("Sorties · ","Outputs · ")+(1+outlets.size()),()->{
@@ -409,9 +430,22 @@ final class BusSettings {
             resetBranch();
             finish(p,new Finish(Material.WOOL,DyeColor.LIGHT_GRAY));
         });
-        p.pair(tr("Fils · ","Wires · ")+width,()->{width(width>=LIMIT?1:width+1);BuilderTools.refresh(p);},
-                tr("Analyser","Analyze"),()->BuilderTools.planBus(p,0,true));
-        p.button(tr("Mode · ","Mode · ")+switch(mode) {
+        if (advanced) p.button(tr("Analyser","Analyze"),()->BuilderTools.planBus(p,0,true));
+        if (!advanced) {
+            p.heading(tr("Trajet","Path"));
+            p.choices(List.of(
+                    new Panel.Choice("Auto",ItemStack.EMPTY,mode==Mode.AUTO,()->selectMode(p,Mode.AUTO)),
+                    new Panel.Choice(tr("Court","Short"),ItemStack.EMPTY,mode==Mode.SHORT,()->selectMode(p,Mode.SHORT)),
+                    new Panel.Choice(tr("Rapide","Fast"),ItemStack.EMPTY,mode==Mode.FAST,()->selectMode(p,Mode.FAST)),
+                    new Panel.Choice("Compact",ItemStack.EMPTY,mode==Mode.COMPACT,()->selectMode(p,Mode.COMPACT))),2,false);
+            p.text(switch(mode) {
+                case SHORT -> tr("Le bus suit le chemin le plus court possible.","Uses the shortest available path.");
+                case FAST -> tr("Le signal arrive le plus vite possible.","Minimizes signal delay.");
+                case COMPACT -> tr("Le bus prend le moins de place possible.","Keeps the bus as compact as possible.");
+                case AUTO -> tr("Le jeu choisit le trajet.","Chooses a path automatically.");
+                default -> tr("Trajet défini dans les réglages avancés.","Path set in advanced settings.");
+            });
+        } else p.button(tr("Mode · ","Mode · ")+switch(mode) {
             case AUTO -> "Auto";
             case FIXED -> tr("Côté imposé","Fixed side");
             case FAST -> tr("Rapide","Fast");
@@ -423,16 +457,17 @@ final class BusSettings {
             case MANUAL -> tr("Passage imposé","Manual waypoint");
             case SYNC -> "Sync";
         },()->{mode=next(mode);if(mode==Mode.SYNC)sync=true;BuilderTools.refresh(p);});
-        p.pair("Auto",()->{
+        p.pair(tr("Réinitialiser","Reset"),()->{
             auto();
             BuilderTools.refresh(p);
-        },advanced?tr("Vue simple","Simple view"):tr("Réglages avancés","Advanced settings"),()->{advanced=!advanced;p.refresh();});
+        },advanced?tr("Vue simple","Simple view"):tr("Réglages avancés","Advanced settings"),()->{advanced=!advanced;p.top();});
         if (outlets.isEmpty() && !showOutputs) copySettings(p);
         boolean auto=pitch==2 && start==Layout.RIGHT && end==Layout.RIGHT && mode==Mode.AUTO && branch==null && replace==null && outlets.isEmpty();
-        p.text(via!=null?tr("Passage · ","Waypoint · ")+via.toShortString():auto?tr("Sens et espacement automatiques.","Automatic direction and spacing."):
+        if (advanced || via!=null) p.text(via!=null?tr("Passage · ","Waypoint · ")+via.toShortString():auto?tr("Sens et espacement automatiques.","Automatic direction and spacing."):
                 "A · "+axis(start)+"   B · "+axis(end)+tr(" · écart "," · spacing ")+pitch);
         if (auto && a!=null && b!=null && via==null) p.button(tr("Détecter la largeur","Detect width"),()->suggestWidth(p,a,b));
         var style=overrides.getOrDefault(bit,base);
+        p.heading(tr("Sens des bits","Bit direction"));
         p.pair("A · "+axis(start),()->{start=next(start);BuilderTools.refresh(p);},
                 "B · "+axis(end),()->{end=next(end);BuilderTools.refresh(p);});
         if (advanced) {

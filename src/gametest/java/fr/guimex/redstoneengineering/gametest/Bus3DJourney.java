@@ -61,6 +61,10 @@ public final class Bus3DJourney implements FabricClientGameTest {
         server.runCommand("tp @a "+(view.getX()+0.5)+" "+view.getY()+" "+(view.getZ()+0.5)+" 135 28");
         game.waitTicks(6);
         click(game,"Bus");
+        click(game,"Court");
+        click(game,"Rapide");
+        click(game,"Compact");
+        click(game,"Auto");
         click(game,"A · Horizontal");
         click(game,"B · Horizontal");
         game.takeScreenshot("choix-bus");

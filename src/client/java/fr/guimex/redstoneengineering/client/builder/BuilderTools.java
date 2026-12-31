@@ -409,6 +409,13 @@ public final class BuilderTools {
     private static void chantier(Panel p,ProgressiveBus.Status job) {
         p.heading(tr("Construction du bus","Bus construction"));
         p.live(BuilderTools::progress);
+        if (job.phase()==ProgressiveBus.Phase.BUILD)
+            p.progress(()->{
+                var current=ProgressiveBus.status();
+                if (current==null || current.id()!=job.id()) return 0;
+                if (current.phase()==ProgressiveBus.Phase.VERIFY || current.phase()==ProgressiveBus.Phase.DONE) return 100;
+                return (int)(100L*current.checked()/Math.max(1,current.cells()));
+            });
         long id=job.id();
         p.button(showBuildDetails?tr("Masquer les détails","Hide details"):tr("Détails","Details"),
                 ()->{ showBuildDetails=!showBuildDetails; p.refresh(); });
@@ -506,6 +513,7 @@ public final class BuilderTools {
             },tr("Quitter la sélection","Deselect"),()->{editing=0;refresh(p);});
         }
         busSettings.show(p,a,b,via);
+        if (!busSettings.advanced()) return;
         p.heading(tr("Deux bus 3D","Two 3D buses"));
         p.text(tr("Enregistre A et B, puis marque la seconde paire. Le tracé commence par la paire active. Les deux bus partagent les réglages 3D.",
                 "Save A and B, then mark the other pair. Routing starts with the active pair. Both buses use the same 3D settings."));
@@ -660,7 +668,7 @@ public final class BuilderTools {
         return null;
     }
 
-    private static void mark(Panel p, boolean first) {
+    static void mark(Panel p, boolean first) {
         var client = Minecraft.getInstance();
         var server = client.getSingleplayerServer();
         var pos = target();

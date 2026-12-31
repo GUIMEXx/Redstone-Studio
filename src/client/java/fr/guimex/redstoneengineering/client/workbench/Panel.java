@@ -170,6 +170,7 @@ public final class Panel extends Screen implements Navigation.Page {
     }
 
     private void reflow(Row row) {
+        if (row.percent!=null) return;
         if (row.source != null) {
             row.previous = null;
             return;
@@ -308,6 +309,7 @@ public final class Panel extends Screen implements Navigation.Page {
     private static final class Row {
         List<AbstractWidget> widgets = List.of();
         Supplier<String> source;
+        java.util.function.IntSupplier percent;
         String previous;
         List<FormattedCharSequence> lines = List.of();
         int top, height, ink, naturalWidth, grid, gridColumns;
@@ -465,6 +467,13 @@ public final class Panel extends Screen implements Navigation.Page {
     public void heading(String value) { label(() -> value, EDGE); }
     public void text(String value) { label(() -> value, TEXT); }
     public void live(Supplier<String> source) { label(source, COPPER); }
+
+    public void progress(java.util.function.IntSupplier percent) {
+        Row row=new Row();
+        row.percent=percent;
+        row.height=10;
+        rows.add(row);
+    }
 
     private void label(Supplier<String> source, int color) {
         Row row = new Row();
@@ -716,6 +725,12 @@ public final class Panel extends Screen implements Navigation.Page {
             for (var widget : row.widgets) {
                 widget.setAlpha(progress);
                 widget.extractRenderState(g, mx, my >= start && my < end ? my : -1, delta);
+            }
+            if (row.percent!=null) {
+                int value=Math.max(0,Math.min(100,row.percent.getAsInt()));
+                int left=x+9, length=w-22;
+                g.fill(left,top,left+length,top+6,ink(INNER));
+                if (value>0) g.fill(left,top,left+length*value/100,top+6,ink(COPPER));
             }
             if (!row.lines.isEmpty()) {
                 var pose = g.pose();
