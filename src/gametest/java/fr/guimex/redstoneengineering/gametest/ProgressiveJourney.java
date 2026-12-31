@@ -107,12 +107,21 @@ public final class ProgressiveJourney implements FabricClientGameTest {
             check(s.overworld().getBlockState(A.below()).isAir(),"Restauration");
         });
         prepare(game,server);
-        var obstacle=A.east(12);
+        // Interrompre au milieu d'une rangée, entre deux sauvegardes.
+        var obstacle=A.east(12).above(18);
         server.runOnServer(s->s.overworld().setBlockAndUpdate(obstacle,Blocks.DIAMOND_BLOCK.defaultBlockState()));
         waitPhase(game,Phase.STOPPED);
         server.runOnServer(s->{
             check(stage().message().contains(obstacle.toShortString()) && s.overworld().getBlockState(obstacle).is(Blocks.DIAMOND_BLOCK),
                     "Obstacle "+stage());
+            var root=s.getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT);
+            try (var files=java.nio.file.Files.newDirectoryStream(root,"re-bus-work-*.json")) {
+                var data=java.nio.file.Files.readString(files.iterator().next());
+                int saved=com.google.gson.JsonParser.parseString(data.substring(data.indexOf('\n')+1))
+                        .getAsJsonObject().get("writes").getAsInt();
+                System.out.println("R07J interrupted saved="+saved+" actual="+stage().writes());
+                check(saved==stage().writes(),"Journal "+saved+" / "+stage().writes());
+            } catch (java.io.IOException error) { throw new AssertionError(error); }
             s.overworld().setBlockAndUpdate(obstacle,Blocks.AIR.defaultBlockState());
             undo(s);
         });
@@ -182,7 +191,10 @@ public final class ProgressiveJourney implements FabricClientGameTest {
                 game.waitTicks(3);
                 game.takeScreenshot("route06a-before");
                 game.getInput().pressKey(InputConstants.KEY_F1);
-                server.runOnServer(s->BuilderServer.run(s,request(s,Tool.BUS),0));
+                server.runOnServer(s->{
+                    var next=BuilderServer.run(s,request(s,Tool.BUS),0);
+                    check(stage().phase()==Phase.PLAN,next.report());
+                });
                 waitPhase(game,Phase.READY);
                 game.getInput().pressKey(InputConstants.KEY_F7);
                 game.waitForScreen(Panel.class);

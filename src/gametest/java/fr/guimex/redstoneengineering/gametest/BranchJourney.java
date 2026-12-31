@@ -114,7 +114,7 @@ public final class BranchJourney implements FabricClientGameTest {
         });
     }
 
-    private static void awaitBuild(ClientGameTestContext game,TestServerContext server) {
+    static void awaitBuild(ClientGameTestContext game,TestServerContext server) {
         if (ProgressiveBus.status()==null) return;
         game.waitFor(_->!ProgressiveBus.status().active(),500);
         var status=ProgressiveBus.status();
@@ -228,7 +228,7 @@ public final class BranchJourney implements FabricClientGameTest {
         AutoDustScreenGameTest.setDisplay(game,1920,1080,3,"fr_fr");
         game.getInput().pressKey(InputConstants.KEY_F7);
         game.waitForScreen(Panel.class);
-        for (var label:List.of("Routage et bus","Bus","Paramètres avancés","Bus vertical · 8 bits gris","Choisir la sortie C"))
+        for (var label:List.of("Routage et bus","8","Paramètres avancés","Bus vertical · 8 bits gris","Choisir la sortie C"))
             WorkbenchGameTest.click(game,label);
         game.runOnClient(c->Objects.requireNonNull(c.gui.screen()).children().stream().filter(EditBox.class::isInstance)
                 .<EditBox>map(EditBox.class::cast).findFirst().orElseThrow().setValue("2,5"));

@@ -166,7 +166,7 @@ public final class ProgressiveBus {
             if (action==Action.CLOSE && last!=null && last.id==id) { status=null; if (last.writes>0) inspected=null; }
             return;
         }
-        if (current.id!=id) return;
+        if (current.id!=id || current.pendingStop!=null) return;
         // La politique du monde peut être initialisée après la découverte du fichier.
         if (current.phase==Phase.RECOVER) current.revision=Permissions.revision();
         if (!current.allowed(server)) return;
@@ -222,7 +222,12 @@ public final class ProgressiveBus {
         if (current==null) return;
         if (current.phase==Phase.RECOVER) return;
         if (!current.pending.isDone()) return;
-        if (!current.pending.join() && (current.exact==null || !current.exact.recording)) {
+        if (current.pendingStop!=null) {
+            String reason=current.pendingStop;
+            current.pendingStop=null;
+            if (!current.pending.join()) reason+=current.request.tr(" · sauvegarde impossible"," · save failed");
+            current.stop(reason);
+        } else if (!current.pending.join() && (current.exact==null || !current.exact.recording)) {
             current.stop(current.request.tr("Sauvegarde impossible.","Cannot save progress."));
         } else if (!current.allowed(server)) {
             current.stop(current.request.tr("Autorisation modifiée","Permission changed"));
@@ -245,6 +250,7 @@ public final class ProgressiveBus {
     private final List<BlockPos> obstacles=new ArrayList<>();
     private final BusJournal journal;
     private int saved=-1;
+    private String pendingStop;
     private Confirmed exact;
     private CompletableFuture<Boolean> pending=CompletableFuture.completedFuture(true);
     private int overruns;
@@ -386,7 +392,7 @@ public final class ProgressiveBus {
                 break;
             }
         }
-        if (job==this && before!=writes) saveProgress();
+        if (job==this && pendingStop==null && before!=writes) saveProgress();
         measure(start,plan,before);
     }
 
@@ -798,7 +804,7 @@ public final class ProgressiveBus {
             int before=writes;
             var stage=phase;
             int inputStart=cells-inputCount;
-            for (int i=0;i<CHECKS*8 && job==ProgressiveBus.this && phase==stage && pending.isDone()
+            for (int i=0;i<CHECKS*8 && job==ProgressiveBus.this && pendingStop==null && phase==stage && pending.isDone()
                     && Math.abs(writes-before)<speed && System.nanoTime()-start<SLICE_NS-400_000;i++) {
                 if (stage==Phase.BUILD && writes==inputStart && writes>before) break;
                 switch (stage) {
@@ -808,7 +814,7 @@ public final class ProgressiveBus {
                     default -> throw new IllegalStateException();
                 }
             }
-            if (job==ProgressiveBus.this && before!=writes) saveProgress();
+            if (job==ProgressiveBus.this && pendingStop==null && before!=writes) saveProgress();
             measure(start,stage==Phase.PLAN,before);
         }
     }
@@ -827,6 +833,15 @@ public final class ProgressiveBus {
     }
 
     private void stop(String reason) {
+        // Un obstacle peut survenir après plusieurs écritures dans cette tranche.
+        // Publier l'arrêt et permettre l'annulation seulement après la sauvegarde
+        // du préfixe réel. Le format historique ne sait relire que des paires.
+        if ((phase==Phase.BUILD || phase==Phase.RESTORE) && saved>=0 && saved!=writes
+                && (exact!=null || writes%2==0)) {
+            pendingStop=reason;
+            saveProgress();
+            return;
+        }
         boolean prefix=exact!=null?placed.size()==writes:batch.size()==writes;
         if (exact!=null && writes>0) exact.history(false);
         remember();

@@ -123,6 +123,28 @@ public final class RetryJourney implements FabricClientGameTest {
                     });
                 }
                 game.takeScreenshot("R07I-preview");
+                // Un port occupé reste occupé après la bascule en Auto.
+                server.runCommand("setblock 11 64 4 diamond_block");
+                game.runOnClient(c->{
+                    BuilderTools.settings().loadBus(config(Mode.FIXED));
+                    BuilderTools.planBus((Panel)Objects.requireNonNull(c.gui.screen()),0,false);
+                });
+                button(game,"Réessayer en Auto");
+                click(game,"Réessayer en Auto");
+                button(game,"Copier les détails");
+                game.runOnClient(c->{
+                    if (!BuilderTools.settings().snapshot(0,false).equals(config(Mode.AUTO))
+                            || Objects.requireNonNull(c.gui.screen()).children().stream().anyMatch(w->
+                            w instanceof AbstractWidget button && button.getMessage().getString().equals("Réessayer en Auto")))
+                        throw new AssertionError("retry loop");
+                });
+                server.runOnServer(s->{
+                    if (!s.overworld().getBlockState(B).is(Blocks.DIAMOND_BLOCK)) throw new AssertionError("B overwritten");
+                });
+                server.runCommand("setblock 11 64 4 air");
+                game.runOnClient(c->BuilderTools.planBus((Panel)Objects.requireNonNull(c.gui.screen()),0,false));
+                button(game,"Construire");
+                System.out.println("R07J blocked B, Auto refusal and recovery OK");
                 game.getInput().pressKey(InputConstants.KEY_F7);
                 game.waitFor(c->c.gui.screen()==null,30);
                 server.runCommand("setblock 40 95 33 glass");

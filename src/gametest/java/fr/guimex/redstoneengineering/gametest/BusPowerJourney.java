@@ -1,6 +1,7 @@
 package fr.guimex.redstoneengineering.gametest;
 
 import fr.guimex.redstoneengineering.builder.BuilderServer;
+import fr.guimex.redstoneengineering.builder.ProgressiveBus;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import fr.guimex.redstoneengineering.builder.BuilderServer.*;
@@ -50,7 +51,8 @@ public final class BusPowerJourney implements FabricClientGameTest {
         System.out.println("R04 PREVIEW "+preview.report()+" contacts="+preview.contacts());
         check(preview.token()!=0 && preview.contacts().isEmpty() && preview.report().contains(output),preview.report());
         var result=BuilderServer.run(s,request,preview.token());
-        check(result.report().contains("appliqué"),result.report());
+        if (ProgressiveBus.status()==null) check(result.report().contains("appliqué"),result.report());
+        else check(ProgressiveBus.status().phase()==ProgressiveBus.Phase.PLAN,result.report());
         return preview;
     }
 
@@ -122,7 +124,7 @@ public final class BusPowerJourney implements FabricClientGameTest {
         AutoDustScreenGameTest.setDisplay(game,1920,1080,3,"fr_fr");
         game.getInput().pressKey(InputConstants.KEY_F7);
         game.waitForScreen(Panel.class);
-        for (var label:List.of("Routage et bus","Bus","Paramètres avancés","Sortie min. · Auto"))
+        for (var label:List.of("Routage et bus","8","Paramètres avancés","Sortie min. · Auto"))
             WorkbenchGameTest.click(game,label);
         WorkbenchGameTest.scrollTo(game,w->w.getMessage().getString().equals("Sortie min. · 2"));
         game.waitTicks(3);
@@ -177,6 +179,9 @@ public final class BusPowerJourney implements FabricClientGameTest {
                         var relays=preview.ghosts().stream().filter(g->g.output()!=null && g.pos().getZ()==z).toList();
                         check(relays.size()==List.of(3,5,4,2).get(i) && relays.stream().mapToInt(g->g.delay()).sum()==5,relays.toString());
                     }
+                });
+                BranchJourney.awaitBuild(game,server);
+                server.runOnServer(s->{
                     int start=s.getTickCount();
                     observer=current->{
                         if(current!=s) return;

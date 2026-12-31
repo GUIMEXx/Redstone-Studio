@@ -22,6 +22,32 @@ final class CalculationTest {
         }
     }
 
+    @Test void electricalChecksShareTheSliceBudget() {
+        var terrain=new Space() {
+            int reads;
+            public boolean clear(BlockPos p) { return true; }
+            public int cost(BlockPos p,int bit) { return 1; }
+            public int inputPower(BlockPos p) { reads++; return 15; }
+        };
+        var start=new BlockPos(11,100,13);
+        var end=new BlockPos(11,64,4);
+        var expected=new BusPlanner(config,terrain,false).structures(start,end,Vertical.AUTO);
+        assertTrue(expected.valid());
+        int reads=terrain.reads;
+        terrain.reads=0;
+        var slices=new Slices(1);
+        Plan result=null;
+        int peak=0;
+        while (result==null && slices.steps()<4096) {
+            int before=terrain.reads;
+            result=slices.advance(()->new BusPlanner(config,terrain,false).structures(start,end,Vertical.AUTO));
+            peak=Math.max(peak,terrain.reads-before);
+        }
+        assertEquals(expected,result);
+        assertEquals(reads,terrain.reads);
+        assertEquals(1,peak);
+    }
+
     @Test void resumesInsideLaneWithoutRepeatingVisits() {
         var terrain=new Terrain();
         var expected=new BusPlanner(config,terrain,false).plan(a,b,null);

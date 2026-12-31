@@ -601,6 +601,7 @@ public final class BusPlanner {
     // Un essai possède ses réservations. Un échec abandonne tout le groupe.
     private static final class BundleWork {
         final BusPlanner trial;
+        final Electrical checks=new Electrical();
         final List<Line> lines=new ArrayList<>();
         List<BlockPos> model=List.of();
         List<BlockPos> upper=List.of();
@@ -787,7 +788,13 @@ public final class BusPlanner {
             work.position=0;
         }
         if (slice!=null) slice.phase=4;
-        return finish(work.lines,false,joint.stagger!=0?Math.max(2,config.minOutput):config.minOutput);
+        long start=slice==null?0:System.nanoTime();
+        try {
+            return finish(work.lines,false,joint.stagger!=0?Math.max(2,config.minOutput):config.minOutput,
+                    work.checks,slice!=null && (!(space instanceof BusWorld) || slice.calculation!=null)?slice:null);
+        } finally {
+            if (slice!=null) slice.electricalNanos+=System.nanoTime()-start;
+        }
     }
 
     private static void walk(List<BlockPos> path,@NonNull Direction dir,int steps) {
@@ -897,7 +904,13 @@ public final class BusPlanner {
                 if (joint.stagger==0) return result;
                 if (slice!=null) slice.phase=3;
                 if (state.scoring==null) state.scoring=new RouteSelection.Measurement(result);
-                var metrics=state.scoring.advance(space,slice);
+                long start=slice==null?0:System.nanoTime();
+                RouteSelection.Metrics metrics;
+                try {
+                    metrics=state.scoring.advance(space,slice);
+                } finally {
+                    if (slice!=null) slice.scoringNanos+=System.nanoTime()-start;
+                }
                 state.scoring=null;
                 state.valid++;
                 int order=state.score==null?-1:metrics.compare(state.score,config.mode.ranked()?config.mode:Mode.BALANCED);
@@ -1217,13 +1230,21 @@ public final class BusPlanner {
     }
 
     Plan finish(List<Line> lines,boolean woven) {
-        return finish(lines,woven,config.minOutput);
+        return finish(lines,woven,config.minOutput,new Electrical(),null);
     }
 
-    private Plan finish(List<Line> lines,boolean woven,int minimumOutput) {
+    // Une ligne terminée a déjà consommé sa capacité et reçu ses relais.
+    // Les deux passes reprennent avant la première ligne encore intacte.
+    private static final class Electrical {
+        int powered,balanced,input,b,c;
+    }
+
+    private Plan finish(List<Line> lines,boolean woven,int minimumOutput,Electrical state,Slices slice) {
         // C suit immédiatement B et reçoit la même entrée, même si le T est en A.
-        int input=0;
-        for (var line:lines) {
+        int input=state.input;
+        for (;state.powered<lines.size();state.powered++) {
+            var line=lines.get(state.powered);
+            if (slice!=null) slice.checkpoint(line.bit);
             var path=line.path;
             int bit=line.bit;
             if ((cells+=path.size())>capacity) return fail(bit,"capacity");
@@ -1261,18 +1282,20 @@ public final class BusPlanner {
                 reach=15;
             }
             if (!line.ensureOutput(input,minimumOutput,space)) return fail(bit,"power");
+            state.input=input;
+            if (line.copy) state.c=Math.max(state.c,line.ticks());
+            else state.b=Math.max(state.b,line.ticks());
         }
         boolean sync=config.branch!=null || config.sync || config.mode==Mode.SYNC;
-        int b=0,c=0;
-        for (var line:lines) {
-            if (line.copy) c=Math.max(c,line.ticks());
-            else b=Math.max(b,line.ticks());
-        }
-        for (var line:lines) {
+        int b=state.b,c=state.c;
+        for (;state.balanced<lines.size();state.balanced++) {
+            var line=lines.get(state.balanced);
+            if (slice!=null) slice.checkpoint(line.bit);
             int target=config.copy.independent()?(line.copy?c:b):Math.max(b,c);
             if (sync && (!line.balance(target,space) || line.ticks()!=target)) return fail(line.bit,"sync");
             if (!line.copy) input=space.inputPower(line);
             if (line.outputPower(input)<config.minOutput) return fail(line.bit,"power");
+            state.input=input;
         }
         // La prévisualisation ne place le tronc qu'une fois.
         for(int i=1;i<lines.size();i++) {
@@ -1646,6 +1669,7 @@ public final class BusPlanner {
         private boolean stopped;
         private long previewAt;
         private long searchTime,previewTime,peak;
+        long electricalNanos,scoringNanos;
         private int overruns;
         Slices(int work) { this(); allowance=Math.clamp(work,1,1200); }
         public void cancel() { cancelled=true; }
@@ -1873,6 +1897,13 @@ public final class BusPlanner {
                 best.put(q,cost);
                 int left=distance(q,end);
                 int estimate=left*(guide==Mode.SHORT || guide==Mode.FAST?10:budget<32000?16:12);
+                // En volume libre, une case neuve coûte 10 + 12. Une estimation
+                // de 12 ouvre un volume de détours qui épuise le budget commun.
+                // Guider les faisceaux 3D alignés comme les étages, tout en
+                // gardant le coût réduit des supports existants dans le score.
+                if (guide==Mode.ECONOMY && config.width>1 && config.stairs && !flat
+                        && start.getY()==end.getY() && (start.getX()==end.getX() || start.getZ()==end.getZ()))
+                    estimate=left*21;
                 if (stack && guide!=Mode.SHORT) {
                     // Garder les étages proches de leurs deux ports sans interdire de détour.
                     int height=Math.abs(q.getY()-end.getY());

@@ -57,7 +57,17 @@ public final class MultiVerticalJourney implements FabricClientGameTest {
                     Map.of(0,new Finish(Material.CONCRETE,DyeColor.RED),1,new Finish(Material.WOOL,DyeColor.LIME)),
                     null,null,false).withMinOutput(2);
         }
+        List<Ghost> confirmed;
         void build(MinecraftServer s) {
+            if (confirmed!=null) {
+                var status=Objects.requireNonNull(ProgressiveBus.status());
+                if (status.active()) return;
+                if (status.phase()!=ProgressiveBus.Phase.DONE || status.writes()!=confirmed.size())
+                    throw new AssertionError(status);
+                ProgressiveBus.control(s,status.id(),ProgressiveBus.Action.CLOSE);
+                verifyBlocks(s,confirmed);
+                return;
+            }
             var level=s.overworld();
             var r=new Request(s.getPlayerList().getPlayers().getFirst().getUUID(),level.dimension(),a,b,Tool.BUS,
                     Direction.EAST,1,false,DyeColor.BLUE,width,true,null,null,"",new Options(0,0,null,null,cfg));
@@ -74,8 +84,16 @@ public final class MultiVerticalJourney implements FabricClientGameTest {
             for (var g:ghosts) if (!level.getBlockState(g.pos()).isAir()) throw new AssertionError(g);
             t=System.nanoTime();
             var reply=BuilderServer.run(s,r,preview.token());
+            if (ProgressiveBus.status()!=null) {
+                if (ProgressiveBus.status().phase()!=ProgressiveBus.Phase.PLAN) throw new AssertionError(reply.report());
+                confirmed=ghosts;
+                return;
+            }
             if (!reply.report().contains("appliqué")) throw new AssertionError(reply.report());
-            System.out.println("R07D build us="+(System.nanoTime()-t)/1000+" edits="+ghosts.size());
+            verifyBlocks(s,ghosts);
+        }
+        void verifyBlocks(MinecraftServer s,List<Ghost> ghosts) {
+            var level=s.overworld();
             int glass=0,repeaters=0;
             for (var g:ghosts) {
                 var state=level.getBlockState(g.pos());

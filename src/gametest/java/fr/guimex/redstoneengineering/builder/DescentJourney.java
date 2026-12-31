@@ -67,7 +67,13 @@ public class DescentJourney implements FabricClientGameTest {
                 request=new Request(s.getPlayerList().getPlayers().getFirst().getUUID(),s.overworld().dimension(),A,B,
                         Tool.BUS,Direction.EAST,1,false,DyeColor.BLUE,width,true,null,null,"",new Options(0,0,null,null,cfg));
             }
+            long score=slices.scoringNanos, electric=slices.electricalNanos;
+            long search=slices.searchNanos(), preview=slices.previewNanos();
             result=slices.advance(()->BuilderServer.run(s,request,0));
+            score=slices.scoringNanos-score;
+            electric=slices.electricalNanos-electric;
+            System.out.println("R07J ns "+slices.steps()+" "+(slices.searchNanos()-search-score-electric)
+                    +" "+score+" "+electric+" "+(slices.previewNanos()-preview));
             if (result!=null) System.out.println("R07I "+mode+" steps="+slices.steps()+" expanded="+slices.expanded()+
                     " searchUs="+slices.searchNanos()/1000+" previewUs="+slices.previewNanos()/1000+
                     " peakUs="+slices.peakNanos()/1000+" over="+slices.overruns()+" "+result.contacts().size()+" contacts "+result.report());
@@ -189,6 +195,19 @@ public class DescentJourney implements FabricClientGameTest {
             waitPhase(game,Phase.DONE);
             System.out.println("R07I built "+stage());
             if (stage().writes()!=bench.result.stats().blocks()) throw new AssertionError(stage());
+            server.runOnServer(s->{
+                var seen=new HashSet<BlockPos>();
+                for (var ghost:bench.result.ghosts()) {
+                    var state=s.overworld().getBlockState(ghost.pos());
+                    boolean matches=ghost.output()!=null
+                            ?state.is(Blocks.REPEATER) && state.getValue(RepeaterBlock.DELAY)==ghost.delay()
+                                && state.getValue(DiodeBlock.FACING).getOpposite()==ghost.output()
+                            :ghost.low()?state.is(Blocks.REDSTONE_WIRE):state.is(Blocks.WOOL.pick(DyeColor.BLUE));
+                    if (!matches || !seen.add(ghost.pos())) throw new AssertionError(ghost+" "+state);
+                }
+                if (seen.size()!=stage().writes()) throw new AssertionError(seen.size());
+                System.out.println("R07J matched ghosts="+seen.size());
+            });
             server.runCommand("gamemode spectator @a");
             game.getInput().pressKey(InputConstants.KEY_F1);
             photo(game,server,strategy==Mode.COMPACT?"80 108 72 165 6":row==Layout.RIGHT?"55 94 48 146 12":"67 91 55 130 9","off");
@@ -210,6 +229,10 @@ public class DescentJourney implements FabricClientGameTest {
             var masks=new ArrayList<>(List.of(0,all,all&0xAAAA,all&0x5555));
             for (int bit=0;bit<width;bit++) masks.add(1<<bit);
             masks.add(all);
+            for (int bit=0;bit<width;bit++) {
+                masks.add(all^(1<<bit));
+                masks.add(all);
+            }
             masks.add(0);
             for (int mask:masks) {
                 server.runOnServer(s->meter.drive(s,mask));
