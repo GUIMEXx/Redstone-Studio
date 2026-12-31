@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "redstoneengineering",
-  "version": "0.9.18",
+  "version": "0.9.19-pre.1",
   "license": "LicenseRef-Redstone-Studio-ARR-1.0",
   "icon": "assets/redstoneengineering/textures/item/multicle.png",
   "name": "Redstone Studio",

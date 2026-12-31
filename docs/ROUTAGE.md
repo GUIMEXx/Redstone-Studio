@@ -110,7 +110,7 @@ Les fiches sont locales au monde, au joueur et à la dimension. L’enregistreme
 
 ## Clôture de ROUTE-07 et points à améliorer
 
-ROUTE-07 est clôturée avec limitations documentées pour la version 0.9.18. Les essais sur mondes jetables ne couvrent pas tous les circuits.
+ROUTE-07 a été clôturée sur la base de développement 0.9.18. Voir les [limites de la pré-release 0.9.19-pre.1](releases/0.9.19-pre.1/RELEASE-NOTES-FR.md). Les essais sur mondes jetables ne couvrent pas tous les circuits.
 
 |Point ouvert|Conséquence et vérification utile|
 |---|---|
