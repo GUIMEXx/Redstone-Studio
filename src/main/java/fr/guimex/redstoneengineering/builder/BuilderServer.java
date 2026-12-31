@@ -60,7 +60,10 @@ public final class BuilderServer {
         public static final Pins EMPTY=new Pins(Map.of(),Map.of(),false);
         public Pins { a=Map.copyOf(a); b=Map.copyOf(b); }
     }
-    public record Options(int lane, int priority, BlockPos via, Exclusion avoid, BusPlanner.Config bus, Set<BlockPos> blocked, Pins pins) {
+    public record Options(int lane, int priority, BlockPos via, Exclusion avoid, BusPlanner.Config bus, Set<BlockPos> blocked, Pins pins,boolean progressive) {
+        public Options(int lane,int priority,BlockPos via,Exclusion avoid,BusPlanner.Config bus,Set<BlockPos> blocked,Pins pins) {
+            this(lane,priority,via,avoid,bus,blocked,pins,false);
+        }
         public Options { blocked=Set.copyOf(blocked); }
         public Options(int lane,int priority,BlockPos via,Exclusion avoid,BusPlanner.Config bus) {
             this(lane,priority,via,avoid,bus,Set.of(),Pins.EMPTY);
@@ -218,11 +221,13 @@ public final class BuilderServer {
         ServerEntityLevelChangeEvents.AFTER_PLAYER_CHANGE_LEVEL.register((_, _, _) -> reset());
         ServerTickEvents.END_SERVER_TICK.register(server -> {
             updateLabAccess(server);
+            ProgressiveBus.tick(server);
             if (preset != null && !allowed(server, presetOwner, preset)) stopPreset();
         });
     }
 
     private static void reset() {
+        ProgressiveBus.reset();
         labGrant = null;
         stopPreset();
         pending = null;
@@ -336,6 +341,8 @@ public final class BuilderServer {
             owner = player;
             backup=ZoneBackup.open(player.level(),player.getUUID());
         }
+        if (ProgressiveBus.busy()) return fail(r.tr("Chantier en cours. Consulte Routage et bus.",
+                "Build in progress. Open Routing and buses."));
         var previous = pending;
         pending = null;
         if (token != 0) {
@@ -379,6 +386,7 @@ public final class BuilderServer {
                     || !r.options.bus().audit() && !Permissions.allowed(Right.BULK))
                 return fail(r.tr("Vérifie largeur, mesures et édition de zone.","Check width, measurement and area editing."));
             if (r.second!=null) return pairedPreview(server,player,r);
+            if (ProgressiveBus.required(r)) return ProgressiveBus.start(player,r,++serial);
             var world=new BusWorld(player,r);
             var result=world.prepare();
             if (result.edits().isEmpty()) {
@@ -803,7 +811,7 @@ public final class BuilderServer {
 
     // Les notifications des poses précédentes peuvent changer la forme des fils de cette même ligne.
     // Tous les états étaient strictement identiques à l'aperçu au début de la transaction.
-    private static boolean write(ServerPlayer player, Edit e, List<Edit> written, boolean restoring, boolean routed) {
+    static boolean write(ServerPlayer player, Edit e, List<Edit> written, boolean restoring, boolean routed) {
         var level = player.level();
         var current = level.getBlockState(e.pos);
         if (current != e.before && !(current.is(Blocks.REDSTONE_WIRE) && e.before.is(Blocks.REDSTONE_WIRE)
@@ -989,6 +997,15 @@ public final class BuilderServer {
                 reverse.add(new Edit(e.pos, actual, e.before, chunk.getBlockState(e.pos.below()), e.isolated));
         }
         return List.copyOf(reverse);
+    }
+
+    // Une entrée par section, y compris le préfixe posé en cas d'interruption.
+    static boolean rememberSection(List<Edit> written,List<Edit> reverse,Map<BlockPos,BlockState> guard) {
+        if (backup!=null) backup.record(written,reverse);
+        redo.clear();
+        undo.push(new Change(List.copyOf(reverse.reversed()),true,Right.BULK,Collections.unmodifiableMap(guard),List.of()));
+        if (undo.size()>12) undo.removeLast();
+        return backup==null || !backup.diskFailure();
     }
 
     private static Result interrupted(ServerLevel level, Request r, List<Edit> written, Change change) {

@@ -47,6 +47,7 @@ final class BusSettings {
         mode=Mode.AUTO;
         pitch=2;
         minOutput=1;
+        progressive=false;
         sync=stairs=supports=true;
         resetPorts();
         clearCopy();
@@ -312,13 +313,15 @@ final class BusSettings {
         String cap=tr("Limite · 32 fils et 8 192 cases","Limit · 32 lines and 8,192 cells");
         if (a==null || b==null || branch!=null || !outlets.isEmpty()) return cap;
         int n=BusPlanner.parallelWidth(a,b);
+        if (width>n) return tr("Grand bus · ligne droite libre, 384 positions maximum, pose par sections.",
+                "Large bus · clear straight line, up to 384 positions, built in sections.");
         if (n==LIMIT) return cap;
-        return cap+tr(" · En parallèle ≈ "," · Parallel estimate ≈ ")+n+" bits"
-                +(width>n?tr(". Réduis la largeur ou découpe le trajet.",". Use fewer bits or split the route."):"");
+        return cap+tr(" · En parallèle ≈ "," · Parallel estimate ≈ ")+n+" bits";
     }
 
     private String copyText="";
-    private boolean independent;
+    private boolean independent,progressive;
+    boolean progressive() { return progressive && branch==null && outlets.isEmpty(); }
 
     private void clearCopy() { branch=null;copyText="";independent=false; }
 
@@ -388,6 +391,12 @@ final class BusSettings {
         p.pair("A · "+axis(start),()->{start=next(start);BuilderTools.refresh(p);},
                 "B · "+axis(end),()->{end=next(end);BuilderTools.refresh(p);});
         if (advanced) {
+            if (branch==null && outlets.isEmpty() && via==null) {
+                if (a!=null && b!=null && width>BusPlanner.parallelWidth(a,b))
+                    p.text(tr("Pose par sections automatique","Automatic section building"));
+                else p.toggle(tr("Pose par sections · ligne droite libre","Build in sections · clear straight line"),
+                        progressive,()->{progressive=!progressive;BuilderTools.refresh(p);});
+            }
             if (width>1 && outlets.isEmpty() && branch==null && via==null) {
                 p.toggle(tr("Inverser l’ordre en B","Reverse order at B"),reverse,()->{ reverse=!reverse; BuilderTools.refresh(p); });
                 p.pair(tr("Port · ","Port · ")+port,()->{ port=(port+1)%width; p.refresh(); },

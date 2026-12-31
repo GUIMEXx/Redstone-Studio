@@ -114,7 +114,7 @@ final class BusWorld implements BusPlanner.Space {
         return 0;
     }
 
-    private static @NonNull BlockState block(BusPlanner.Finish style) {
+    static @NonNull BlockState block(BusPlanner.Finish style) {
         return switch(style.material()) {
             case WOOL -> Blocks.WOOL.pick(style.color()).defaultBlockState();
             case CONCRETE -> Blocks.CONCRETE.pick(style.color()).defaultBlockState();
@@ -740,7 +740,7 @@ final class BusWorld implements BusPlanner.Space {
         return new Result(List.copyOf(edits),report,Collections.unmodifiableMap(guard),List.copyOf(contacts),Set.copyOf(connections));
     }
 
-    private static @NonNull BlockState relay(BusPlanner.Line line,int i) {
+    static @NonNull BlockState relay(BusPlanner.Line line,int i) {
         var path=line.path();
         var facing=Objects.requireNonNull(Direction.getNearest(path.get(i-1).subtract(Objects.requireNonNull(path.get(i))),Direction.NORTH));
         return Objects.requireNonNull(Blocks.REPEATER.defaultBlockState().<Direction,Direction>setValue(RepeaterBlock.FACING,facing)

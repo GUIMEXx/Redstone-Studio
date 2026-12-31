@@ -45,6 +45,17 @@ La synchronisation globale, active par défaut avec C, aligne tous les bits des 
 
 Sur une liaison A–B droite et horizontale sans passage imposé, le moteur essaie de bifurquer à la projection de C. Sinon il peut repartir de A. Il faut une portion droite et plate pour le relais d’isolation sur chaque bras. Les contacts parasites bloquent la pose. L’algorithme ne cherche pas tous les embranchements possibles. Le plafond de cellules compte les deux chemins logiques, y compris leurs parties communes. En cas de manque de place, écarter C ou empiler les bits.
 
+## Construire un bus droit par sections
+
+Dans **Routage et bus → Bus → Réglages avancés**, activer **Pose par sections** pour une ligne horizontale droite dans le vide. Au-delà des 8 192 cellules du routeur général, le mode par sections est demandé automatiquement pour un bus simple. Les positions de A et B sont incluses. Une distance de 300 blocs correspond donc à 301 positions par bit.
+
+- Prévoir des rangées identiques, transversales ou verticales, avec création de supports. Tous les blocs du couloir et son voisinage doivent être libres et chargés. Le mod ne force aucun chargement. Laisser les entrées débranchées jusqu'au contrôle final.
+- Les passages imposés, matrices, ports personnalisés, matériaux à remplacer, copies et distributions relèvent du routeur général. Une zone exclue, un obstacle ou une décharge de secteur arrête le chantier avec ses coordonnées. Aucun détour automatique dans ce mode.
+- Vérifier les coordonnées, le nombre de blocs, la puissance et le délai avant de confirmer. Le chantier continue si le panneau est fermé. Le retrouver dans **Routage et bus**. Ajuster le plafond à 16, 32, 64 ou 128 blocs par tick. La pause suspend aussi le calcul.
+- Arrêter annule la suite de la pose. Fermer le bilan et utiliser **Annuler** pour retirer la dernière section, même incomplète. Répéter pour remonter le trajet. Un conflit peut empêcher une restauration. L'historique des 12 dernières opérations est celui de la session. Terminer ou restaurer avant de quitter le monde.
+
+Le serveur calcule un profil électrique complet commun à toutes les voies sur la base d'une entrée de puissance 15. Il utilise les positions absolues des répéteurs, y compris les renforcements de sortie. Les sections de 32 positions couvrent deux périodes ordinaires de régénération, sans remise à zéro du signal. Le maximum est de 384 positions sur 32 bits, soit 12 288 cellules. Chaque section contient au plus 1 024 cellules et 2 048 changements. Le contrôle initial et la relecture finale traitent au plus 128 cellules par tick. La cible de 3 ms par tranche est coopérative. La dernière opération Minecraft et l'enregistrement de l'historique peuvent dépasser cette cible.
+
 ## Vérification
 
 - JUnit sous Windows avec Java 25 — `.\gradlew.bat test --tests "*builder.*Bus*Test" --tests "*builder.*Route*Test"`.

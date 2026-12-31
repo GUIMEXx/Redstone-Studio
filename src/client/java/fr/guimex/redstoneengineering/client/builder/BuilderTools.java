@@ -4,6 +4,8 @@ import java.util.Objects;
 import fr.guimex.redstoneengineering.builder.BuilderServer.Request;
 import fr.guimex.redstoneengineering.builder.BuilderServer.Tool;
 import fr.guimex.redstoneengineering.builder.BuilderServer;
+import fr.guimex.redstoneengineering.builder.ProgressiveBus;
+import fr.guimex.redstoneengineering.builder.ProgressiveBus.Action;
 import fr.guimex.redstoneengineering.builder.Stencil;
 import fr.guimex.redstoneengineering.client.workbench.Panel;
 import fr.guimex.redstoneengineering.client.workbench.Workbench;
@@ -65,6 +67,13 @@ public final class BuilderTools {
         ClientPlayConnectionEvents.DISCONNECT.register((_, _) -> leave());
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             DiodeControls.tick(client);
+            var stage=ProgressiveBus.status();
+            if (stage!=lastStage) {
+                var oldStage=lastStage;
+                lastStage=stage;
+                if ((stage==null || oldStage==null || stage.phase()!=oldStage.phase() || stage.paused()!=oldStage.paused()
+                        || stage.speed()!=oldStage.speed()) && client.gui.screen() instanceof Panel current) current.refresh();
+            }
             if (searching && rights!=Permissions.revision()) {
                 clear();
                 report=tr("Tes droits ont changé. Relance le calcul.","Your permissions changed. Calculate again.");
@@ -361,7 +370,53 @@ public final class BuilderTools {
         }
     }
 
+    private static ProgressiveBus.Status lastStage;
+
+    private static void command(long id,Action action) {
+        var server=Minecraft.getInstance().getSingleplayerServer();
+        if (server!=null) server.execute(()->ProgressiveBus.control(server,id,action));
+    }
+
+    private static String progress() {
+        var job=ProgressiveBus.status();
+        if (job==null) return "";
+        String phase=switch(job.phase()) {
+            case PLAN -> tr("Calcul","Planning");
+            case READY -> tr("Prêt","Ready");
+            case BUILD -> tr("Pose","Building");
+            case VERIFY -> tr("Contrôle","Checking");
+            case DONE -> tr("Terminé","Finished");
+            case STOPPED -> tr("Arrêté","Stopped");
+        };
+        return phase+(job.paused()?tr(" en pause"," paused"):"")+" · "+job.checked()+" / "+job.cells()+tr(" cases"," cells")+" · "+job.completed()+"/"+job.sections()
+                +" sections · "+job.writes()+tr(" blocs"," blocks")+" · "+job.delay()+" RT";
+    }
+
+    private static void chantier(Panel p,ProgressiveBus.Status job) {
+        p.heading(tr("Pose par sections","Build in sections"));
+        p.text(job.route());
+        p.live(BuilderTools::progress);
+        long id=job.id();
+        if (!job.active()) {
+            if (!job.message().isEmpty()) p.text(job.message());
+            p.button(tr("Fermer le bilan","Close summary"),()->command(id,Action.CLOSE));
+            return;
+        }
+        if (job.phase()==ProgressiveBus.Phase.READY) {
+            p.text(tr("Zone libre · sortie prévue ","Clear area · predicted output ")+job.power()
+                    +tr(" pour une entrée de 15. Restauration par section."," for input 15. Undo by section."));
+            p.primary(tr("Confirmer la construction","Confirm construction"),()->command(id,Action.CONFIRM));
+        } else p.button(job.paused()?tr("Reprendre","Resume"):tr("Pause","Pause"),
+                ()->command(id,job.paused()?Action.RESUME:Action.PAUSE));
+        p.button(tr("Vitesse · ","Speed · ")+job.speed()+tr(" blocs/tick"," blocks/tick"),()->command(id,Action.SPEED));
+        p.button(tr("Arrêter le chantier","Cancel build"),()->command(id,Action.CANCEL));
+        p.text(tr("L’arrêt conserve les blocs déjà posés. Utilise Annuler pour les retirer.",
+                "Stopping keeps placed blocks. Use Undo to remove them."));
+    }
+
     public static void routes(Panel p) {
+        var job=ProgressiveBus.status();
+        if (job!=null) { chantier(p,job); return; }
         switch (p.tabs(tr("Zone", "Area"), tr("Trajet", "Path"), "Bus")) {
             case 0 -> selection(p, false);
             case 1 -> {
@@ -642,7 +697,8 @@ public final class BuilderTools {
         var request = new Request(player.getUUID(), level.dimension(), a, b == null ? a : b, tool,
                 output, delay, subtract, dye, width, tr("fr", "en").equals("fr"), pattern, second,
                 tool == Tool.WORD ? bits : "", new BuilderServer.Options(lane, priority, via, tool==Tool.ROUTE || config!=null ? avoid : null,config,config==null?java.util.Set.of():blocked,
-                        config==null || config.width()==1 || config.audit()?BuilderServer.Pins.EMPTY:busSettings.pins()));
+                        config==null || config.width()==1 || config.audit()?BuilderServer.Pins.EMPTY:busSettings.pins(),
+                        config!=null && !config.audit() && second==null && via==null && busSettings.progressive()));
         boolean allowContacts=confirm && (acknowledged || approved.containsAll(contacts)) && !contacts.isEmpty();
         long key = confirm ? token : 0;
         if (confirm && (key == 0 || !request.equals(pending))) {
@@ -698,6 +754,8 @@ public final class BuilderTools {
                             "Couldn’t save. Check the names and notebook.");
                     p.refresh();
                 }
+                var stage=ProgressiveBus.status();
+                if (stage!=null && stage.active()) { report=""; p.refresh(); return; }
                 previewTick = player.tickCount;
                 token = reply.token();
                 retryAuto=token==0 && key==0 && request.second()==null && config!=null && !config.audit() && config.width()>1;
