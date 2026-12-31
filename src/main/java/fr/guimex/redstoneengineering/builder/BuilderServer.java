@@ -338,6 +338,67 @@ public final class BuilderServer {
     }
 
     /** Un jeton nul demande un aperçu. Une confirmation doit retrouver le même aperçu non périmé. */
+    // Un seul appel de calcul depuis l'interface par tick du serveur intégré.
+    private static int calculationTick=-1;
+    record Timing(int steps,long searchNs,long previewNs,long peakNs,int overruns) {}
+    static Timing lastCalculation;
+    static long lastConfirmationNs;
+    public static Result calculate(MinecraftServer server,Request request,BusPlanner.Slices slice) {
+        if (!server.isSameThread()) throw new IllegalStateException("Server thread required");
+        if (calculationTick==server.getTickCount()) return null;
+        calculationTick=server.getTickCount();
+        var result=slice.advance(()->run(server,request,0,false));
+        if (result!=null) lastCalculation=new Timing(slice.steps(),slice.searchNanos(),slice.previewNanos(),
+                slice.peakNanos(),slice.overruns());
+        return result;
+    }
+
+    static final class BusPreview {
+        final BusWorld.Result result;
+        final Change change;
+        final List<@NonNull Ghost> ghosts=new ArrayList<>();
+        final Map<String,Integer> counts=new LinkedHashMap<>();
+        final java.util.Iterator<Map.Entry<BlockPos,BlockState>> guard;
+        int index;
+        BusPreview(Request request,BusWorld.Result result) {
+            this.result=result;
+            change=new Change(result.edits(),true,Right.BULK,result.guard(),result.contacts(),BusLibrary.creation(request,result.edits()));
+            guard=change.guard.entrySet().iterator();
+        }
+
+        Result advance(MinecraftServer server,ServerPlayer player,Request r,BusPlanner.Slices slice) {
+            slice.preparing();
+            var edits=change.edits;
+            while (index<edits.size()) {
+                slice.checkpoint(slice.bit());
+                int end=Math.min(index+16,edits.size());
+                var part=new Change(edits.subList(index,end),true,Right.BULK,Map.of(),List.of());
+                String problem=part.conflict(player,r);
+                if (!problem.isEmpty()) return fail(problem);
+                for (;index<end;index++) {
+                    var e=edits.get(index);
+                    if (e.before==e.after) continue;
+                    ghosts.add(ghost(e,BusWorld.tint(e.before,e.after)));
+                    counts.merge(describe(e.before,r)+" → "+describe(e.after,r),1,(left,right)->left+right);
+                }
+            }
+            while (guard.hasNext()) {
+                slice.checkpoint(slice.bit());
+                var entry=guard.next();
+                var pos=Objects.requireNonNull(entry.getKey());
+                var state=loadedState(player.level(),pos);
+                if (state==null) return fail(r.tr("Secteur déchargé · ","Unloaded area · ")+pos.toShortString());
+                if (state!=entry.getValue()) return fail(r.tr("Voisin modifié · ","Neighbor changed · ")+pos.toShortString());
+            }
+            var note=new StringBuilder(result.report()).append(ghosts.size()).append(r.tr(" changements · "," changes · "))
+                    .append(edits.getFirst().pos.toShortString()).append(" → ").append(edits.getLast().pos.toShortString());
+            counts.forEach((name,n)->note.append(" · ").append(n).append(" × ").append(name));
+            long token=++serial;
+            pending=new Preview(token,r,change,server.getTickCount()+600L,Permissions.revision());
+            return new Result(token,note.toString(),"",List.copyOf(ghosts),change.contacts,result.connections());
+        }
+    }
+
     public static Result run(MinecraftServer server, Request r, long token) {
         return run(server,r,token,false);
     }
@@ -364,7 +425,10 @@ public final class BuilderServer {
                 return fail(r.tr("Aperçu expiré. Recalcule-le.", "Preview expired. Generate a new preview."));
             if (r.tool!=Tool.UNDO && !previous.change.contacts.isEmpty() && !acceptContacts)
                 return fail(r.tr("Des fils risquent de se toucher. Vérifie l’aperçu.","Wires may connect unintentionally. Check the preview."));
-            return commit(server, player, previous);
+            long start=System.nanoTime();
+            var applied=commit(server,player,previous);
+            if (r.tool==Tool.BUS) lastConfirmationNs=System.nanoTime()-start;
+            return applied;
         }
         if (r.delay < 1 || r.delay > 4 || r.output.getAxis() == Direction.Axis.Y || r.width < 1 || r.options == null
                 || r.width > 8 && (r.tool!=Tool.BUS || r.options.bus()==null || r.width!=r.options.bus().width()) || r.options.priority < 0 || r.options.priority > 2)
@@ -407,6 +471,13 @@ public final class BuilderServer {
             }
             if (r.second!=null) return pairedPreview(server,player,r);
             if (ProgressiveBus.required(r)) return ProgressiveBus.start(player,r,++serial);
+            var slice=BusPlanner.Slices.current();
+            if (slice!=null) {
+                if (!slice.bind(player,r,Permissions.revision()))
+                    return fail(slice.steps()>4096?r.tr("Limite totale de calcul atteinte.","Total search limit reached."):
+                            r.tr("Sélection ou monde modifié.","Selection or world changed."));
+                if (slice.preview!=null) return slice.preview.advance(server,player,r,slice);
+            }
             var world=new BusWorld(player,r);
             var result=world.prepare();
             if (result.edits().isEmpty()) {
@@ -418,6 +489,12 @@ public final class BuilderServer {
             if (r.options.bus().audit()) {
                 var hints=result.edits().stream().<@NonNull Ghost>map(e->ghost(e,e.after.is(Blocks.REPEATER)?0xffffba64:0)).toList();
                 return new Result(0,result.report(),"",hints);
+            }
+            if (slice!=null && (slice.calculation!=null || result.edits().size()>384)) {
+                slice.preparing();
+                slice.preview=new BusPreview(r,result);
+                slice.calculation=null;
+                return slice.preview.advance(server,player,r,slice);
             }
             var proposal=preview(server,player,r,new Change(result.edits(),true,Right.BULK,result.guard(),result.contacts(),BusLibrary.creation(r,result.edits())),result.report());
             return proposal.token()==0?proposal:new Result(proposal.token(),proposal.report(),proposal.data(),

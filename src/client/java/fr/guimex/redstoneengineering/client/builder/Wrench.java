@@ -292,6 +292,10 @@ public final class Wrench {
         if (!input(c, window)) return false;
         touch(false);
         if (BuilderTools.outputClick(button == MOUSE_BUTTON_RIGHT)) return true;
+        if ((mode==Mode.SELECT || mode==Mode.ROUTE) && button==MOUSE_BUTTON_RIGHT && c.hasShiftDown()) {
+            BuilderTools.wrenchOutput(mode==Mode.SELECT?0:bus+1);
+            return true;
+        }
         if (mode == Mode.ROM && button == MOUSE_BUTTON_MIDDLE) RomWrench.assembler();
         else if (button == MOUSE_BUTTON_MIDDLE) pick(c);
         else switch (mode) {

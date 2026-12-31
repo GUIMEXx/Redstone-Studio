@@ -114,8 +114,8 @@ final class SectionRoute implements Space {
                     if (existing.bit()!=line.bit() || !line.copy() || i>line.fork()) return Shape.fail("contact");
                     continue;
                 }
-                if (positions.size()>LIMIT || positions.containsKey(p.below()) || positions.containsKey(p.above()))
-                    return Shape.fail("budget");
+                if (positions.size()>LIMIT) return Shape.fail("capacity");
+                if (positions.containsKey(p.below()) || positions.containsKey(p.above())) return Shape.fail("contact");
                 signature=31*signature+p.asLong();
                 signature=31*signature+line.bit()*16L+line.delays().getOrDefault(i,0)+(glass?8:0);
             }

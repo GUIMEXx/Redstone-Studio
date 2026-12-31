@@ -213,6 +213,8 @@ final class BusWorld implements BusPlanner.Space {
                     "Cannot isolate B and C. Leave a straight section on each branch.");
             case "relay" -> tr("Prévois une section droite et plate pour le répéteur.","Leave a straight, flat section for a repeater.");
             case "sync" -> tr("Pas de palier pour synchroniser. Allonge le tracé.","No room to synchronize. Extend the path.");
+            case "capacity" -> tr("Le trajet dépasse 8 192 cases. Active la construction par étapes.",
+                    "Route exceeds 8,192 cells. Enable section building.");
             case "budget" -> tr("Limite de calcul atteinte. Essaie un trajet plus court.","Search limit reached. Try a shorter route.");
             case "structure" -> tr("Pas assez de place pour cette structure ou ses relais. Essaie Automatique.",
                     "No room for this structure or its repeaters. Try Auto.");
@@ -277,6 +279,8 @@ final class BusWorld implements BusPlanner.Space {
     }
 
     Result prepare() {
+        var running=BusPlanner.Slices.current();
+        if (running!=null && running.calculation!=null) return running.calculation.advance();
         if (config.branch()!=null) {
             var c=terminal(config.branch(),false);
             if (c==null) return fail(tr("Charge la sortie C.","Load output C."));
@@ -312,6 +316,7 @@ final class BusWorld implements BusPlanner.Space {
         var b=request.b();
         int dy=b.getY()-a.getY();
         if (slice!=null && config.width()>1 && config.stairs() && config.supports() && !config.audit()
+                && a.getX()==b.getX() && a.getZ()==b.getZ()
                 && config.mode()==BusPlanner.Mode.AUTO && !config.split() && config.branch()==null
                 && config.start()==config.end() && config.replace()==null && request.second()==null
                 && request.options().via()==null && request.options().pins().equals(BuilderServer.Pins.EMPTY)
@@ -602,6 +607,16 @@ final class BusWorld implements BusPlanner.Space {
         if (config.mode()==BusPlanner.Mode.MANUAL && via==null)
             return fail(tr("Choisis un passage dans Trajet.","Pick a waypoint under Path."));
         int priority=request.options().priority();
+        var slices=BusPlanner.Slices.current();
+        int rise=b.getY()-a.getY();
+        if (slices!=null && !slices.tried && !mapped && !relaxed && via==null && config.width()>1
+                && config.mode()==BusPlanner.Mode.AUTO && config.stairs() && config.branch()==null && !config.split()
+                && config.start()==config.end() && config.ascent()==BusPlanner.Vertical.AUTO
+                && rise>Math.max(14,Math.max(Math.abs(a.getX()-b.getX()),Math.abs(a.getZ()-b.getZ())))) {
+            slices.tried=true;
+            slices.calculation=new Calculation(a,b,slices);
+            return slices.calculation.advance();
+        }
         var planner=new BusPlanner(config,this,priority==2);
         var plan=mapped?planner.mapped(from,to):planner.plan(a,b,via);
         String variants="";
@@ -643,7 +658,10 @@ final class BusWorld implements BusPlanner.Space {
             return result;
         }
         if (!plan.valid()) {
-            if (limited || BusPlanner.Slices.exhausted() || plan.reason().equals("budget"))
+            if (plan.reason().equals("capacity")) return fail(problem(plan));
+            if (BusPlanner.Slices.exhausted())
+                return fail("Bit "+plan.failed()+tr(" · Limite totale de recherche atteinte."," · Total search limit reached."));
+            if (limited || plan.reason().equals("budget"))
                 return fail("Bit "+plan.failed()+tr(" · Limite de calcul atteinte. Essaie un trajet plus court.",
                         " · Search limit reached. Try a shorter route."));
             if (config.width()>1 && config.supports() && !plan.reason().equals("budget")) {
@@ -673,134 +691,184 @@ final class BusWorld implements BusPlanner.Space {
         return selected;
     }
 
-    private Result previewPlan(BusPlanner.Plan plan,String variants) {
-        var contacts=new LinkedHashSet<BuilderServer.Contact>();
-        var connections=new LinkedHashSet<BlockPos>();
-        if (coupling) {
-            var lanes=new HashMap<BlockPos,Integer>();
-            for (var line:plan.lines()) for (var p:line.path()) {
-                for (var dir:Direction.Plane.HORIZONTAL) for (int dy=-1;dy<=1;dy++) {
-                    var n=p.relative(Objects.requireNonNull(dir)).above(dy);
-                    var other=lanes.get(n);
-                    if (other!=null && other!=line.bit())
-                        contacts.add(new BuilderServer.Contact(line.bit(),p,n,other));
-                }
-                lanes.put(p,line.bit());
-            }
+    final class Calculation {
+        private final BlockPos a,b;
+        private final BusPlanner.Slices slice;
+        private final BusPlanner planner;
+        private BusPlanner.Plan plan;
+        private final Draft draft=new Draft();
+
+        Calculation(BlockPos a,BlockPos b,BusPlanner.Slices slice) {
+            this.a=a;
+            this.b=b;
+            this.slice=slice;
+            planner=new BusPlanner(config,BusWorld.this,request.options().priority()==2);
         }
-        var level=player.level();
-        var bases=new ArrayList<Edit>();
-        var signals=new LinkedHashMap<BlockPos,Edit>();
-        var guard=new HashMap<BlockPos,BlockState>();
-        int low=Integer.MAX_VALUE,high=0,repeaters=0,glassSteps=0,min=15,max=0,weakest=15;
-        int input=0;
-        for (var line:plan.lines()) {
-            if (!line.copy()) input=inputPower(line);
-            weakest=Math.min(weakest,input);
-            int power=line.outputPower(input);
-            min=Math.min(min,power);
-            max=Math.max(max,power);
-            low=Math.min(low,line.ticks());
-            high=Math.max(high,line.ticks());
-            var path=line.path();
-            for(int i=0;i<path.size();i++) {
-                var p=path.get(i);
-                if (signals.containsKey(p)) continue;
-                if (terminal(p,line.bit()))
-                    connections.add(p);
-                for (var n:risks.getOrDefault(new Cell(line.bit(),p),Set.of())) {
-                    if (intended(line,i,Objects.requireNonNull(n))) continue;
-                    // Une poudre deux niveaux plus bas ne rejoint pas la nouvelle poudre.
-                    if (n.getY()==p.getY()-2 && level.getBlockState(n).is(Blocks.REDSTONE_WIRE)
-                            && !line.delays().containsKey(i)) continue;
-                    contacts.add(new BuilderServer.Contact(line.bit(),p,n,ends.getOrDefault(n,-1)));
+
+        Result advance() {
+            if (plan==null) {
+                plan=planner.structures(a,b,BusPlanner.Vertical.AUTO);
+                if (!plan.valid()) {
+                    slice.calculation=null;
+                    if (!available(player,a) || !available(player,b))
+                        return fail(tr("Cette partie du monde n’est pas chargée.","This area is not loaded."));
+                    // Revenir au moteur général sur une tranche neuve.
+                    slice.pauseLine(plan.failed());
                 }
-                // Un bloc conducteur adjacent peut relayer une alimentation forte
-                // située à deux cases, hors du voisinage de la poudre.
-                for (var side:Direction.Plane.HORIZONTAL) {
-                    var block=p.relative(Objects.requireNonNull(side));
-                    var state=level.getBlockState(block);
-                    guard.put(block,state);
-                    if (!state.isRedstoneConductor(level,block)) continue;
-                    for (var d:Direction.values()) {
-                        var source=block.relative(d);
-                        if (source.equals(p)) continue;
-                        var neighbor=guard.computeIfAbsent(source,n->level.getBlockState(Objects.requireNonNull(n)));
-                        if (neighbor.getDirectSignal(level,source,d)>0
-                                || DiodeBlock.isDiode(neighbor) && neighbor.getValue(DiodeBlock.FACING)==d)
-                            contacts.add(new BuilderServer.Contact(line.bit(),p,source,ends.getOrDefault(source,-1)));
+            }
+            slice.preparing();
+            return draft.advance(plan,"",slice);
+        }
+    }
+
+    private Result previewPlan(BusPlanner.Plan plan,String variants) {
+        return new Draft().advance(plan,variants,null);
+    }
+
+    private final class Draft {
+        final LinkedHashSet<BuilderServer.Contact> contacts=new LinkedHashSet<>();
+        final Set<BlockPos> connections=new LinkedHashSet<>();
+        final List<Edit> bases=new ArrayList<>();
+        final Map<BlockPos,Edit> signals=new LinkedHashMap<>();
+        final Map<BlockPos,BlockState> guard=new HashMap<>();
+        int low=Integer.MAX_VALUE,high,repeaters,glassSteps,min=15,max,weakest=15;
+        int input,lane,index,checked;
+        List<Edit> edits;
+
+        Result advance(BusPlanner.Plan plan,String variants,BusPlanner.Slices slice) {
+            if (coupling) {
+                var lanes=new HashMap<BlockPos,Integer>();
+                for (var line:plan.lines()) for (var p:line.path()) {
+                    for (var dir:Direction.Plane.HORIZONTAL) for (int dy=-1;dy<=1;dy++) {
+                        var n=p.relative(Objects.requireNonNull(dir)).above(dy);
+                        var other=lanes.get(n);
+                        if (other!=null && other!=line.bit())
+                            contacts.add(new BuilderServer.Contact(line.bit(),p,n,other));
+                    }
+                    lanes.put(p,line.bit());
+                }
+            }
+            var level=player.level();
+            for (;lane<plan.lines().size();lane++,index=0) {
+                var line=plan.lines().get(lane);
+                if (!line.copy()) input=inputPower(line);
+                weakest=Math.min(weakest,input);
+                int power=line.outputPower(input);
+                min=Math.min(min,power);
+                max=Math.max(max,power);
+                low=Math.min(low,line.ticks());
+                high=Math.max(high,line.ticks());
+                var path=line.path();
+                for(;index<path.size();index++) {
+                    if (slice!=null) slice.checkpoint(line.bit());
+                    int i=index;
+                    var p=path.get(i);
+                    if (signals.containsKey(p)) continue;
+                    if (slice!=null) {
+                        currentBit=line.bit();
+                        if (inspect(p)<0) return fail(tr("Passage modifié ou inaccessible en ","Route changed or unavailable at ")+p.toShortString());
+                        if (power<config.minOutput()) return fail(tr("Puissance insuffisante.","Insufficient signal strength."));
+                    }
+                    if (terminal(p,line.bit()))
+                        connections.add(p);
+                    for (var n:risks.getOrDefault(new Cell(line.bit(),p),Set.of())) {
+                        if (intended(line,i,Objects.requireNonNull(n))) continue;
+                        // Une poudre deux niveaux plus bas ne rejoint pas la nouvelle poudre.
+                        if (n.getY()==p.getY()-2 && level.getBlockState(n).is(Blocks.REDSTONE_WIRE)
+                                && !line.delays().containsKey(i)) continue;
+                        contacts.add(new BuilderServer.Contact(line.bit(),p,n,ends.getOrDefault(n,-1)));
+                    }
+                    // Un bloc conducteur adjacent peut relayer une alimentation forte
+                    // située à deux cases, hors du voisinage de la poudre.
+                    for (var side:Direction.Plane.HORIZONTAL) {
+                        var block=p.relative(Objects.requireNonNull(side));
+                        var state=level.getBlockState(block);
+                        guard.put(block,state);
+                        if (!state.isRedstoneConductor(level,block)) continue;
+                        for (var d:Direction.values()) {
+                            var source=block.relative(d);
+                            if (source.equals(p)) continue;
+                            var neighbor=guard.computeIfAbsent(source,n->level.getBlockState(Objects.requireNonNull(n)));
+                            if (neighbor.getDirectSignal(level,source,d)>0
+                                    || DiodeBlock.isDiode(neighbor) && neighbor.getValue(DiodeBlock.FACING)==d)
+                                contacts.add(new BuilderServer.Contact(line.bit(),p,source,ends.getOrDefault(source,-1)));
+                        }
+                    }
+                    boolean down=i+1<path.size() && path.get(i+1).getY()<p.getY();
+                    var base=p.below();
+                    var support=level.getBlockState(base);
+                    boolean autoGlass=line.needsGlass(i) && config.finish(line.bit()).material()!=BusPlanner.Material.GLASS;
+                    if (line.needsGlass(i) && !support.isAir() && !glass(base))
+                        return fail(tr("Verre requis · ","Glass required · ")+base.toShortString());
+                    if (level.getBlockState(p).is(Blocks.REDSTONE_WIRE)) {
+                        if (down && !level.getBlockState(p.below()).isRedstoneConductor(level,p.below()))
+                            return fail(descentMessage(p.below()));
+                        if (line.delays().containsKey(i))
+                            return fail(tr("Relais sur poudre existante. Décale le passage · ","Repeater on existing dust. Move waypoint · ")+p.toShortString());
+                        continue;
+                    }
+                    var desired=autoGlass?Blocks.STAINED_GLASS.pick(config.finish(line.bit()).color()).defaultBlockState()
+                            :block(config.finish(line.bit()));
+                    if (autoGlass && support.isAir()) glassSteps++;
+                    if (support.isAir() || config.replace()!=null && support==block(config.replace()) && support!=desired) {
+                        if (!support.isAir() && !safeReplacement(base))
+                            return fail(tr("Support lié au circuit. Remplacement refusé.","Attached support. Replacement refused."));
+                        bases.add(new Edit(base,support,desired,level.getBlockState(base.below()),false));
+                        support=desired;
+                    }
+                    if (i>0 && line.delays().containsKey(i-1) && p.getY()>path.get(i-1).getY()
+                            && !support.isRedstoneConductor(level,base))
+                        return fail(tr("Prévois un bloc conducteur après le relais.","Use a conductive block after the repeater."));
+                    if (down && !support.isRedstoneConductor(level,base))
+                        return fail(descentMessage(base));
+                    var after=Blocks.REDSTONE_WIRE.defaultBlockState();
+                    if (line.delays().containsKey(i)) {
+                        after=relay(line,i);
+                        repeaters++;
+                    }
+                    signals.put(p,new Edit(p,level.getBlockState(p),after,level.getBlockState(base),false));
+                }
+            }
+            if (config.branch()!=null && !contacts.isEmpty()) {
+                var contact=contacts.getFirst();
+                return fail(tr("Dérivation non isolée · contact en ","Unisolated branch · contact at ")+contact.neighbor().toShortString());
+            }
+            if (edits==null) {
+                edits=new ArrayList<>(bases);
+                edits.addAll(signals.values());
+            }
+            for(;checked<edits.size();checked++) {
+                if (slice!=null) slice.checkpoint(lane-1);
+                var e=edits.get(checked);
+                for(int dy=-1;dy<=1;dy++) {
+                    var q=e.pos().above(dy);
+                    guard.computeIfAbsent(q,pos->level.getBlockState(Objects.requireNonNull(pos)));
+                    for(var dir:Direction.Plane.HORIZONTAL) {
+                        var n=q.relative(Objects.requireNonNull(dir));
+                        guard.computeIfAbsent(n,pos->level.getBlockState(Objects.requireNonNull(pos)));
                     }
                 }
-                boolean down=i+1<path.size() && path.get(i+1).getY()<p.getY();
-                var base=p.below();
-                var support=level.getBlockState(base);
-                boolean autoGlass=line.needsGlass(i) && config.finish(line.bit()).material()!=BusPlanner.Material.GLASS;
-                if (line.needsGlass(i) && !support.isAir() && !glass(base))
-                    return fail(tr("Verre requis · ","Glass required · ")+base.toShortString());
-                if (level.getBlockState(p).is(Blocks.REDSTONE_WIRE)) {
-                    if (down && !level.getBlockState(p.below()).isRedstoneConductor(level,p.below()))
-                        return fail(descentMessage(p.below()));
-                    if (line.delays().containsKey(i))
-                        return fail(tr("Relais sur poudre existante. Décale le passage · ","Repeater on existing dust. Move waypoint · ")+p.toShortString());
-                    continue;
-                }
-                var desired=autoGlass?Blocks.STAINED_GLASS.pick(config.finish(line.bit()).color()).defaultBlockState()
-                        :block(config.finish(line.bit()));
-                if (autoGlass && support.isAir()) glassSteps++;
-                if (support.isAir() || config.replace()!=null && support==block(config.replace()) && support!=desired) {
-                    if (!support.isAir() && !safeReplacement(base))
-                        return fail(tr("Support lié au circuit. Remplacement refusé.","Attached support. Replacement refused."));
-                    bases.add(new Edit(base,support,desired,level.getBlockState(base.below()),false));
-                    support=desired;
-                }
-                if (i>0 && line.delays().containsKey(i-1) && p.getY()>path.get(i-1).getY()
-                        && !support.isRedstoneConductor(level,base))
-                    return fail(tr("Prévois un bloc conducteur après le relais.","Use a conductive block after the repeater."));
-                if (down && !support.isRedstoneConductor(level,base))
-                    return fail(descentMessage(base));
-                var after=Blocks.REDSTONE_WIRE.defaultBlockState();
-                if (line.delays().containsKey(i)) {
-                    after=relay(line,i);
-                    repeaters++;
-                }
-                signals.put(p,new Edit(p,level.getBlockState(p),after,level.getBlockState(base),false));
             }
-        }
-        if (config.branch()!=null && !contacts.isEmpty()) {
-            var contact=contacts.getFirst();
-            return fail(tr("Dérivation non isolée · contact en ","Unisolated branch · contact at ")+contact.neighbor().toShortString());
-        }
-        var edits=new ArrayList<>(bases);
-        edits.addAll(signals.values());
-        for(var e:edits) {
-            for(int dy=-1;dy<=1;dy++) {
-                var q=e.pos().above(dy);
-                guard.computeIfAbsent(q,pos->level.getBlockState(Objects.requireNonNull(pos)));
-                for(var dir:Direction.Plane.HORIZONTAL) {
-                    var n=q.relative(Objects.requireNonNull(dir));
-                    guard.computeIfAbsent(n,pos->level.getBlockState(Objects.requireNonNull(pos)));
-                }
+            if (edits.isEmpty()) return fail(tr("Liaison déjà en place.","Already connected."));
+            for (var c:contacts) guard.put(c.neighbor(),level.getBlockState(c.neighbor()));
+            for (var end:ends.keySet()) guard.put(end,level.getBlockState(Objects.requireNonNull(end)));
+            for(var e:edits) guard.remove(e.pos());
+            long replaced=edits.stream().filter(e->!e.before().isAir()).count();
+            String report=variants+(replaced>0?replaced+tr(" remplacements · "," replacements · "):"")+config.width()+" bits · "+signals.size()+tr(" cases · "," cells · ")+repeaters
+                    +tr(" relais · "," repeaters · ")+low+(low==high?"":"–"+high)+" RT"
+                    +tr(" estimés · sortie prévue "," estimated · predicted output ")+min+(min==max?"":"–"+max)
+                    +tr(" · entrée min. "," · min input ")+weakest+tr(" (éteint = hypothèse 15). "," (off assumes 15). ");
+            if ("interleaved".equals(plan.reason())) report=tr("Escalier imbriqué · ","Interleaved stairs · ")+report;
+            if (request.options().pins().reverse()) report=tr("B inversé · ","B reversed · ")+report;
+            if (config.branch()!=null) {
+                var b=plan.lines().stream().filter(line->!line.copy()).findFirst().orElseThrow();
+                var c=plan.lines().stream().filter(line->line.copy()).findFirst().orElseThrow();
+                report="B "+b.ticks()+" RT · C "+c.ticks()+" RT · "+config.copy().mapping(config.width())+" · "+report;
             }
+            if (config.split()) report=(config.outlets().size()+1)+tr(" sorties · "," outputs · ")+report;
+            if (glassSteps>0) report=tr("Montée · verre auto × ","Climb · auto glass × ")+glassSteps+" · "+report;
+            return new Result(List.copyOf(edits),report,Collections.unmodifiableMap(guard),List.copyOf(contacts),Set.copyOf(connections));
         }
-        if (edits.isEmpty()) return fail(tr("Liaison déjà en place.","Already connected."));
-        for (var c:contacts) guard.put(c.neighbor(),level.getBlockState(c.neighbor()));
-        for (var end:ends.keySet()) guard.put(end,level.getBlockState(Objects.requireNonNull(end)));
-        for(var e:edits) guard.remove(e.pos());
-        long replaced=edits.stream().filter(e->!e.before().isAir()).count();
-        String report=variants+(replaced>0?replaced+tr(" remplacements · "," replacements · "):"")+config.width()+" bits · "+signals.size()+tr(" cases · "," cells · ")+repeaters
-                +tr(" relais · "," repeaters · ")+low+(low==high?"":"–"+high)+" RT"
-                +tr(" estimés · sortie prévue "," estimated · predicted output ")+min+(min==max?"":"–"+max)
-                +tr(" · entrée min. "," · min input ")+weakest+tr(" (éteint = hypothèse 15). "," (off assumes 15). ");
-        if ("interleaved".equals(plan.reason())) report=tr("Escalier imbriqué · ","Interleaved stairs · ")+report;
-        if (request.options().pins().reverse()) report=tr("B inversé · ","B reversed · ")+report;
-        if (config.branch()!=null) {
-            var b=plan.lines().stream().filter(line->!line.copy()).findFirst().orElseThrow();
-            var c=plan.lines().stream().filter(line->line.copy()).findFirst().orElseThrow();
-            report="B "+b.ticks()+" RT · C "+c.ticks()+" RT · "+config.copy().mapping(config.width())+" · "+report;
-        }
-        if (config.split()) report=(config.outlets().size()+1)+tr(" sorties · "," outputs · ")+report;
-        if (glassSteps>0) report=tr("Montée · verre auto × ","Climb · auto glass × ")+glassSteps+" · "+report;
-        return new Result(List.copyOf(edits),report,Collections.unmodifiableMap(guard),List.copyOf(contacts),Set.copyOf(connections));
     }
 
     static @NonNull BlockState relay(BusPlanner.Line line,int i) {

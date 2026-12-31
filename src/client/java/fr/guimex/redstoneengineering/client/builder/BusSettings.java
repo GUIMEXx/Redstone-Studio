@@ -358,16 +358,28 @@ final class BusSettings {
     private int endPitch;
     boolean progressive() { return progressive && outlets.isEmpty(); }
 
-    private void clearCopy() { branch=null;copyText="";independent=false; }
+    BlockPos outputC() { return branch; }
+    void clearCopy() { branch=null;copyText="";independent=false; }
+
+    String chooseC(BlockPos a,BlockPos b,boolean toggle) {
+        if (!outlets.isEmpty()) return tr("Retire les sorties multiples avant de choisir C.",
+                "Clear the multiple outputs before choosing C.");
+        var pos=aim();
+        if (pos==null) return tr("Vise un fil ou un support.","Aim at a wire or support.");
+        if (toggle && Objects.equals(pos,branch)) { clearCopy();return ""; }
+        if (Objects.equals(pos,a) || Objects.equals(pos,b))
+            return tr("Choisis un autre emplacement que A ou B.","Choose a position other than A or B.");
+        resetPorts();
+        branch=pos;
+        showOutputs=false;
+        return "";
+    }
 
     private void copySettings(Panel p) {
         if (branch==null) p.text(tr("Pour envoyer aussi le signal ailleurs, vise une sortie C.","To send the signal to a second output, aim at C."));
         p.pair(tr("Choisir la sortie C","Set output C"),()->{
-            var pos=aim();
-            if (pos==null) { p.message(tr("Vise un fil ou un support.","Aim at a wire or support."));return; }
-            resetPorts();
-            branch=pos;
-            showOutputs=false;
+            var error=chooseC(null,null,false);
+            if (!error.isEmpty()) { p.message(error);return; }
             BuilderTools.refresh(p);
         },tr("Retirer C","Clear C"),()->{clearCopy();BuilderTools.refresh(p);});
         if (branch==null) return;

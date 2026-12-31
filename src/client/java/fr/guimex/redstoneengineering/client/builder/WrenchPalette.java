@@ -98,7 +98,7 @@ final class WrenchPalette extends Screen {
         }
         g.text(font,tr("Composants","Parts"),x+9,y+67,Industrial.COPPER,false);
         g.text(font,tr("Routage · fils du bus","Routing · bus lines"),x+9,y+130,Industrial.COPPER,false);
-        g.text(font,tr("Clic gauche · départ A   Clic droit · arrivée B et aperçu","Left-click · start A   Right-click · end B and preview"),x+9,y+167,Industrial.DIM,false);
+        g.text(font,tr("Gauche A · Droit B · Maj + clic droit C","Left A · Right B · Shift + right-click C"),x+9,y+167,Industrial.DIM,false);
     }
 
     @Override public boolean isPauseScreen() { return false; }

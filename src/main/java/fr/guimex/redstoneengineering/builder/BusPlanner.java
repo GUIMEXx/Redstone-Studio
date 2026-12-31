@@ -585,17 +585,22 @@ public final class BusPlanner {
         public int cost(BlockPos p,int bit) { return 1; }
     };
 
-    // Uniquement pour la géométrie immuable. Les validations de BusWorld
-    // sur les blocs réels gardent leur propre contrôle des conflits.
+    // Un essai possède ses réservations. Un échec abandonne tout le groupe.
     private static final class BundleWork {
         final BusPlanner trial;
         final List<Line> lines=new ArrayList<>();
         List<BlockPos> model=List.of();
+        List<BlockPos> upper=List.of();
+        Line current;
+        int position;
         int used;
         BundleWork(BusPlanner trial) { this.trial=trial; }
     }
 
-    private Plan bundle(BlockPos a,BlockPos b,int offset,boolean stacked,BundleWork work) {
+    private record Joint(int offset,int height,int exit) {}
+
+    private Plan bundle(BlockPos a,BlockPos b,Joint joint,boolean stacked,BundleWork work) {
+        int offset=joint.offset;
         int dy=b.getY()-a.getY();
         int run=Math.max(Math.abs(a.getX()-b.getX()),Math.abs(a.getZ()-b.getZ()));
         var side=run==0?towerForward().getClockWise():Objects.requireNonNull(right(a,b));
@@ -605,8 +610,10 @@ public final class BusPlanner {
         int span=(config.width-1)*config.pitch;
         int distance=offset==0?run:offset<0?0:run+offset;
         if (shift!=0 || spread) distance=Math.max(distance,span+4+(spread?run:0)+Math.max(offset,0));
+        boolean rear=offset<-1 && !stacked && dy>0;
+        if (rear) distance=Math.min(offset,run-span-4);
         if (stacked) distance=run+5+Math.abs(offset);
-        var face=dy<0 && distance>run?side:forward;
+        var face=rear?forward.getOpposite():dy<0 && distance>run?side:forward;
         var across=face==side?forward:zFirst?side.getOpposite():side;
         if (work.model.isEmpty()) {
             boolean solid=false;
@@ -616,7 +623,11 @@ public final class BusPlanner {
                 if (!reserve(start,i) || !reserve(end,i)) return fail(i,"ports");
                 if (distance==run && !space.clear(end.below()) && !space.glass(end.below())) solid=true;
             }
-            work.model=towerModel(dy,face,across,solid);
+            if (joint.height>0) {
+                work.upper=towerModel(dy-joint.height,forward,side,false);
+                if (work.upper.isEmpty()) return fail(0,"structure");
+            }
+            work.model=towerModel(joint.height>0?joint.height:dy,face,across,solid);
             if (work.model.isEmpty()) return fail(0,"structure");
         }
         var model=work.model;
@@ -626,35 +637,65 @@ public final class BusPlanner {
             Slices.checkCurrent();
             if (slice!=null && (space==EMPTY_VOLUME || space instanceof SectionRoute) && work.used>startCells
                     && (work.used-startCells>=384 || slice.timeUp())) slice.pauseLine(bit);
-            var start=port(a,config.start,bit,config,side);
-            var end=port(b,config.end,bit,config,side);
-            var path=new ArrayList<BlockPos>();
-            path.add(start);
-            int reach=distance+(dy<0 && stacked?4*(bit%3):0);
-            var foot=start.relative(forward,reach);
-            int lane=config.start==Layout.RIGHT || config.start.name().equals(side.name())?bit:config.width-1-bit;
-            if (stacked) {
-                foot=foot.relative(side,Math.max(0,shift)+4+bit*3);
-                walk(path,side,Math.max(0,shift)+4+bit*3);
-                walk(path,forward,reach);
-            } else {
-                foot=foot.relative(side,spread?Math.max(shift,0)+Math.max(0,6-config.pitch)*lane:shift);
-                if (!bend(path,foot,lane,side,0)) return fail(bit,"structure");
+            if (work.current==null) {
+                var start=port(a,config.start,bit,config,side);
+                var end=port(b,config.end,bit,config,side);
+                var path=new ArrayList<BlockPos>();
+                path.add(start);
+                int reach=distance+(dy<0 && stacked?4*(bit%3):0);
+                var foot=start.relative(forward,reach);
+                int lane=config.start==Layout.RIGHT || config.start.name().equals(side.name())?bit:config.width-1-bit;
+                if (rear) {
+                    walk(path,forward,reach);
+                } else if (stacked) {
+                    foot=foot.relative(side,Math.max(0,shift)+4+bit*3);
+                    walk(path,side,Math.max(0,shift)+4+bit*3);
+                    walk(path,forward,reach);
+                } else {
+                    foot=foot.relative(side,spread?Math.max(shift,0)+Math.max(0,6-config.pitch)*lane:shift);
+                    if (!bend(path,foot,lane,side,0)) return fail(bit,"structure");
+                }
+                for (int j=1;j<model.size();j++) path.add(foot.offset(Objects.requireNonNull(model.get(j))));
+                if (joint.height>0) {
+                    // Le dernier point de chaque portion est le premier de la suivante.
+                    // Ne le compter qu'une fois et garder ses deux voisins pour les relais.
+                    var landing=end.relative(forward,joint.exit).atY(start.getY()+joint.height);
+                    if (!bend(path,landing,lane,side,0)) return fail(bit,"structure");
+                    for (int j=1;j<work.upper.size();j++) path.add(landing.offset(Objects.requireNonNull(work.upper.get(j))));
+                    walk(path,forward,-joint.exit);
+                } else if (rear) {
+                    if (!bend(path,end,lane,side,0)) return fail(bit,"structure");
+                } else if (spread) {
+                    var tail=new ArrayList<BlockPos>();
+                    tail.add(end);
+                    if (!bend(tail,path.getLast(),lane,side,0)) return fail(bit,"structure");
+                    for (int i=tail.size()-2;i>=0;i--) path.add(tail.get(i));
+                } else {
+                    walk(path,forward,run-reach);
+                    if (stacked) walk(path,side,shift-Math.max(0,shift)-4-bit*3);
+                }
+                if ((work.used+=path.size())>capacity) return fail(bit,"capacity");
+                if (!Objects.equals(path.getLast(),end)) return fail(bit,"structure");
+                work.current=new Line(bit,path,new TreeMap<>());
             }
-            for (int j=1;j<model.size();j++) path.add(foot.offset(Objects.requireNonNull(model.get(j))));
-            if (spread) {
-                var tail=new ArrayList<BlockPos>();
-                tail.add(end);
-                if (!bend(tail,path.getLast(),lane,side,0)) return fail(bit,"structure");
-                for (int i=tail.size()-2;i>=0;i--) path.add(tail.get(i));
-            } else {
-                walk(path,forward,run-reach);
-                if (stacked) walk(path,side,shift-Math.max(0,shift)-4-bit*3);
+            var line=work.current;
+            while (work.position<line.path.size()) {
+                if (slice!=null && (!(space instanceof BusWorld) || slice.calculation!=null)) slice.checkpoint(bit);
+                int i=work.position;
+                var p=line.path.get(i);
+                if (space.cost(p,bit)<0 || !claimCell(line,i)) return fail(bit,"structure");
+                if (i>0) {
+                    var prev=line.path.get(i-1);
+                    if (p.getY()!=prev.getY()) {
+                        var air=(p.getY()>prev.getY()?prev:p).above();
+                        if (!space.clear(air) && !(p.getY()>prev.getY() && space.glass(air))) return fail(bit,"structure");
+                    }
+                }
+                work.position++;
             }
-            if ((work.used+=path.size())>capacity) return fail(bit,"budget");
-            var line=new Line(bit,path,new TreeMap<>());
-            if (!Objects.equals(path.getLast(),end) || !clearLine(line) || !claim(line,false)) return fail(bit,"structure");
             work.lines.add(line);
+            work.current=null;
+            work.position=0;
         }
         return finish(work.lines,false);
     }
@@ -674,17 +715,27 @@ public final class BusPlanner {
         var cursor=slice==null?null:slice.vertical(new VerticalKey(a,b,config,zFirst,space.previewCoupling()));
         int attempt=0;
         int span=(config.width-1)*config.pitch;
-        int[] offsets={0,-1,5,span+5,span+12,span+24};
-        for (int offset:offsets) {
+        int[] offsets=!stacked && b.getY()>a.getY() && config.width>1
+                ?new int[]{0,-1,5,span+5,span+12,span+24,-5,-12,-24,-48}
+                :new int[]{0,-1,5,span+5,span+12,span+24};
+        var joints=new ArrayList<Joint>();
+        for (int offset:offsets) joints.add(new Joint(offset,0,0));
+        int rise=b.getY()-a.getY();
+        if (!stacked && config.width>1 && rise>=36) {
+            for (int height:new int[]{rise/2,rise/3,2*rise/3})
+                for (int entry:new int[]{-12,-24}) for (int exit:new int[]{12,24})
+                    joints.add(new Joint(entry,height,exit));
+        }
+        for (var joint:joints) {
             if (cursor!=null && ++attempt<=cursor.visited) continue;
             var work=cursor!=null && cursor.pending!=null?cursor.pending:new BundleWork(new BusPlanner(config,space,zFirst));
-            if (cursor!=null && (space==EMPTY_VOLUME || space instanceof SectionRoute)) cursor.pending=work;
-            var result=work.trial.bundle(a,b,offset,stacked,work);
+            if (cursor!=null && slice!=null && (!(space instanceof BusWorld) || slice.calculation!=null)) cursor.pending=work;
+            var result=work.trial.bundle(a,b,joint,stacked,work);
             if (cursor!=null) cursor.pending=null;
             if (result.valid() || result.reason.equals("ports")) return result;
             if (cursor!=null && slice!=null) {
                 cursor.visited=attempt;
-                if (attempt<offsets.length && slice.timeUp()) throw new Yield();
+                if (attempt<joints.size() && slice.timeUp()) throw new Yield();
             }
         }
         return fail(0,"structure");
@@ -711,7 +762,7 @@ public final class BusPlanner {
         if (config.valid() && config.stairs && config.branch==null && via==null && config.start==config.end
                 && (style!=Vertical.AUTO || config.width>1 && rise>14 && rise>Math.max(dx,dz)
                     && (config.mode==Mode.AUTO || config.mode==Mode.COMPACT || config.mode==Mode.SYNC))) {
-            if (minimumCells(a,b)*config.width>capacity) return fail(0,"budget");
+            if (minimumCells(a,b)*config.width>capacity) return fail(0,"capacity");
             var group=structures(a,b,style);
             if (group.valid()) return group;
             if (style!=Vertical.AUTO) return fail(group.failed,group.reason.equals("relay")?"structure":group.reason);
@@ -906,7 +957,8 @@ public final class BusPlanner {
         int run=a.distManhattan(Objects.requireNonNull(b));
         int pitch=config.pitch;
         int offset=3+(config.count(0)-1)*pitch;
-        if (run<offset+3 || (long)run*config.width>capacity) return fail(0,"budget");
+        if (run<offset+3) return fail(0,"path");
+        if ((long)run*config.width>capacity) return fail(0,"capacity");
         var lines=new ArrayList<Line>();
         for (int bit=0;bit<config.width;bit++) {
             int group=bit%2;
@@ -925,7 +977,7 @@ public final class BusPlanner {
                 if (i==turn) for (int j=1;j<=shift;j++) path.add(p.relative(across,j));
                 if (i>turn) path.add(p.relative(across,shift));
             }
-            if ((cells+=path.size())>capacity) return fail(bit,"budget");
+            if ((cells+=path.size())>capacity) return fail(bit,"capacity");
             for (int i=0;i<path.size();i++) {
                 var cell=path.get(i);
                 if (space.cost(cell,bit)<0) return fail(bit,"path");
@@ -997,7 +1049,7 @@ public final class BusPlanner {
         for (var line:lines) {
             var path=line.path;
             int bit=line.bit;
-            if ((cells+=path.size())>capacity) return fail(bit,"budget");
+            if ((cells+=path.size())>capacity) return fail(bit,"capacity");
             if (!line.copy) input=space.inputPower(line);
             if (input<1) return fail(bit,"input");
             int start=0, reach=input;
@@ -1164,19 +1216,22 @@ public final class BusPlanner {
     }
 
     private boolean claim(Line line,boolean branch) {
+        for(int i=branch?1:0;i<line.path.size();i++) if (!claimCell(line,i)) return false;
+        return true;
+    }
+
+    private boolean claimCell(Line line,int i) {
         var path=line.path;
-        for(int i=branch?1:0;i<path.size();i++) {
-            var p=path.get(i);
-            var prev=i==0?null:path.get(i-1);
-            if (blocked(p,line.bit,prev)) return false;
-            occupied.add(p);
-            lanes.put(p,line.bit);
-            if (prev!=null && p.getY()!=prev.getY()) {
-                var air=(p.getY()<prev.getY()?p:prev).above();
-                if (occupied.contains(air) || occupied.contains(air.above())) return false;
-                // Le verre de la marche suivante laisse monter le signal à travers lui.
-                if (i+1>=path.size() || !line.needsGlass(i+1)) headroom.add(air);
-            }
+        var p=path.get(i);
+        var prev=i==0?null:path.get(i-1);
+        if (blocked(p,line.bit,prev)) return false;
+        occupied.add(p);
+        lanes.put(p,line.bit);
+        if (prev!=null && p.getY()!=prev.getY()) {
+            var air=(p.getY()<prev.getY()?p:prev).above();
+            if (occupied.contains(air) || occupied.contains(air.above())) return false;
+            // Le verre de la marche suivante laisse monter le signal à travers lui.
+            if (i+1>=path.size() || !line.needsGlass(i+1)) headroom.add(air);
         }
         return true;
     }
@@ -1359,6 +1414,34 @@ public final class BusPlanner {
     public static final class Slices {
         private static final ThreadLocal<Slices> ACTIVE=new ThreadLocal<>();
         BusWorld.Direct direct;
+        BusWorld.Calculation calculation;
+        boolean tried;
+        private Object owner,request;
+        private long revision;
+        boolean bind(Object player,Object current,long rights) {
+            if (owner==null) { owner=player; request=current; revision=rights; }
+            return !stopped && owner==player && request.equals(current) && revision==rights;
+        }
+        BuilderServer.BusPreview preview;
+        private int allowance=1200,steps,operations;
+        private boolean stopped;
+        private long previewAt;
+        private long searchTime,previewTime,peak;
+        private int overruns;
+        Slices(int work) { this(); allowance=Math.clamp(work,1,1200); }
+        public void cancel() { cancelled=true; }
+        public boolean cancelled() { return cancelled; }
+        public int steps() { return steps; }
+        public long searchNanos() { return searchTime; }
+        public long previewNanos() { return previewTime; }
+        public long peakNanos() { return peak; }
+        public int overruns() { return overruns; }
+        void preparing() { if (previewAt==0) previewAt=System.nanoTime(); }
+        void checkpoint(int lane) {
+            checkActive();
+            if (operations++>0 && (remaining<=0 || timeUp())) pauseLine(lane);
+            remaining--;
+        }
         static Slices current() { return ACTIVE.get(); }
         void pauseLine(int lane) { bit=lane; checkActive(); throw new Yield(); }
         private final List<Frontier> searches=new ArrayList<>();
@@ -1374,13 +1457,17 @@ public final class BusPlanner {
         }
         private int index,remaining,bit,expanded;
         private final java.util.function.BooleanSupplier valid;
-        private boolean cancelled;
+        private volatile boolean cancelled;
         public Slices() { this(()->true); }
         public Slices(java.util.function.BooleanSupplier valid) { this.valid=Objects.requireNonNull(valid); }
         private void checkActive() {
             if (cancelled || !valid.getAsBoolean()) {
                 cancelled=true;
                 searches.clear();
+                verticals.clear();
+                calculation=null;
+                preview=null;
+                direct=null;
                 throw new Yield();
             }
         }
@@ -1395,13 +1482,18 @@ public final class BusPlanner {
         private static final int LIMIT=156000;
         static boolean exhausted() {
             var current=ACTIVE.get();
-            return current!=null && current.expanded>=LIMIT;
+            return current!=null && (current.stopped || current.expanded>=LIMIT);
         }
         public <T> @org.jspecify.annotations.Nullable T advance(java.util.function.Supplier<T> action) {
             index=0;
             verticalIndex=0;
-            deadline=System.nanoTime()+3_000_000L;
-            remaining=1200;
+            long start=System.nanoTime();
+            // Garder une marge pour le retour au serveur après le dernier contrôle.
+            deadline=start+2_650_000L;
+            previewAt=preview==null?0:start;
+            operations=0;
+            remaining=allowance;
+            if (++steps>4096) stopped=true;
             ACTIVE.set(this);
             try {
                 checkActive();
@@ -1410,7 +1502,15 @@ public final class BusPlanner {
                 return result;
             }
             catch (Yield pause) { return null; }
-            finally { ACTIVE.remove(); }
+            finally {
+                ACTIVE.remove();
+                long end=System.nanoTime();
+                long split=previewAt==0?end:previewAt;
+                searchTime+=split-start;
+                previewTime+=end-split;
+                peak=Math.max(peak,end-start);
+                if (end-start>3_000_000L) overruns++;
+            }
         }
         private Frontier resume(Key key) {
             if (index<searches.size() && !searches.get(index).key.equals(key))
@@ -1504,7 +1604,7 @@ public final class BusPlanner {
                 slice.checkActive();
                 if (Slices.exhausted()) { budget=0; break; }
                 slice.bit=bit;
-                if (slice.remaining--<=0) throw new Yield();
+                if (slice.remaining--<=0 || slice.operations++>0 && slice.timeUp()) throw new Yield();
                 slice.expanded++;
             }
             budget--;

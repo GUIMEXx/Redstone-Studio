@@ -102,7 +102,7 @@ final class WrenchView {
             }
             case COPY -> "#" + BuilderTools.templateSlot() + " · " + BuilderTools.rotation() + "° "
                     + (BuilderTools.mirrored() ? "↔ " : "") + BuilderTools.templateName();
-            case ROUTE -> (bus == 0 ? tr("Trajet", "Path") : "Bus " + (bus+1) + " bits") + " · A → B";
+            case ROUTE -> (bus == 0 ? tr("Trajet", "Path") : "Bus " + (bus+1) + " bits") + " · "+BuilderTools.routeLabel();
             case ROM -> RomWrench.caption();
         };
         if ((mode == Mode.BUILD || mode == Mode.TUNE) && DiodeControls.locked && !detail(item).isEmpty())
@@ -137,6 +137,8 @@ final class WrenchView {
             };
             String menu=Workbench.wrenchKey()+tr(" · Palette"," · Palette");
             if (!modeWheel) hint=menu+"   "+hint;
+            if ((mode==Mode.SELECT || mode==Mode.ROUTE) && !modeWheel)
+                hint=tr("Gauche A · Droit B · Maj + droit C","Left A · Right B · Shift + right C");
             g.centeredText(f, modeWheel ? mode.title() : f.width(hint)>w-10 ? menu+"   "+mode.title() : hint, x+w/2, header, Industrial.COPPER);
             if (modeWheel) {
                 for (int d : new int[]{-1,1}) {

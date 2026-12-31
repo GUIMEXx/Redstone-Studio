@@ -265,6 +265,8 @@ public final class ProgressiveBus {
             search=null;
             if (!result.error().isEmpty() || saved>=0 && (saved>2*result.cells().size() || signature!=result.signature())) {
                 stop(result.error().equals("budget")?request.tr("Limite de calcul atteinte.","Search limit reached."):
+                        result.error().equals("capacity")?request.tr("Le trajet dépasse la capacité des sections.",
+                                "Route exceeds section capacity."):
                         result.error().startsWith("structure")?request.tr("Structure impossible ici. Essaie Automatique.",
                                 "This structure does not fit here. Try Auto."):
                         request.tr("Trajet non vérifié. Essaie un autre passage.","Route not verified. Try another waypoint."));
