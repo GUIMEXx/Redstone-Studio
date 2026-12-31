@@ -122,7 +122,7 @@ public final class BusPowerJourney implements FabricClientGameTest {
         AutoDustScreenGameTest.setDisplay(game,1920,1080,3,"fr_fr");
         game.getInput().pressKey(InputConstants.KEY_F7);
         game.waitForScreen(Panel.class);
-        for (var label:List.of("Routage et bus","Bus","Réglages avancés","Sortie min. · Auto"))
+        for (var label:List.of("Routage et bus","Bus","Paramètres avancés","Sortie min. · Auto"))
             WorkbenchGameTest.click(game,label);
         WorkbenchGameTest.scrollTo(game,w->w.getMessage().getString().equals("Sortie min. · 2"));
         game.waitTicks(3);

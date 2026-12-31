@@ -79,14 +79,16 @@ public final class WrenchOutputJourney implements FabricClientGameTest {
                 output(game);
                 game.waitForScreen(Panel.class);
                 game.waitFor(c->c.gui.screen() instanceof Panel p && p.children().stream().anyMatch(w->
-                        w instanceof AbstractWidget button && button.getMessage().getString().equals("Confirmer")),100);
+                        w instanceof AbstractWidget button && button.getMessage().getString().equals("Construire")),100);
                 game.waitTicks(5);
                 game.takeScreenshot("R07E-copie-C");
                 server.runOnServer(s->{
                     for (var p:new BlockPos[]{A,B,C}) if (!s.overworld().getBlockState(Objects.requireNonNull(p)).isAir())
                         throw new AssertionError("Écriture anticipée");
                 });
-                click(game,"Confirmer");
+                click(game,"Construire");
+                game.waitFor(_->fr.guimex.redstoneengineering.builder.ProgressiveBus.status()!=null
+                        && !fr.guimex.redstoneengineering.builder.ProgressiveBus.status().active(),400);
                 game.waitTicks(12);
                 for (boolean on:new boolean[]{true,false}) {
                     server.runOnServer(s->s.overworld().setBlockAndUpdate(A.west(),(on?Blocks.REDSTONE_BLOCK:Blocks.AIR).defaultBlockState()));
@@ -99,6 +101,24 @@ public final class WrenchOutputJourney implements FabricClientGameTest {
                         }
                     });
                 }
+                click(game,"Fermer le bilan");
+                click(game,"8");
+                click(game,"Paramètres avancés");
+                game.runOnClient(c->Objects.requireNonNull(c.gui.screen()).children().stream()
+                        .filter(net.minecraft.client.gui.components.EditBox.class::isInstance)
+                        .map(net.minecraft.client.gui.components.EditBox.class::cast).findFirst().orElseThrow().setValue("2,5"));
+                click(game,"Synchro · globale");
+                game.runOnClient(_->{
+                    var cfg=BuilderTools.settings().snapshot(0,false);
+                    if (!cfg.copy().bits().equals(java.util.List.of(2,5)) || !cfg.copy().independent())
+                        throw new AssertionError(cfg);
+                    System.out.println("R07H UI "+cfg.copy().mapping(8));
+                });
+                game.takeScreenshot("R07H-extraction");
+                AutoDustScreenGameTest.setDisplay(game,960,720,3,"en_us");
+                game.runOnClient(c->((Panel)Objects.requireNonNull(c.gui.screen())).top());
+                click(game,"Advanced settings");
+                game.takeScreenshot("R07H-english-small");
             } catch (AssertionError | RuntimeException error) {
                 game.takeScreenshot("R07E-wrench-error");
                 throw error;

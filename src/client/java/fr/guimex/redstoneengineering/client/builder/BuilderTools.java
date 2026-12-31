@@ -189,7 +189,7 @@ public final class BuilderTools {
         else {
             stopOutputs();
             notice("");
-            Workbench.wrenchSettings(true,2);
+            Workbench.wrenchSettings(true,0);
         }
         return true;
     }
@@ -237,6 +237,8 @@ public final class BuilderTools {
 
     static void clear() {
         resume=null;
+        stats=null;
+        expandedReport=false;
         retryAuto=false;
         details="";
         searching=false;
@@ -481,7 +483,15 @@ public final class BuilderTools {
             case 128 -> tr("Rapide","Fast");
             default -> job.speed()+tr(" blocs/tick"," blocks/tick");
         },()->command(id,Action.SPEED));
-        p.button(tr("Arrêter et garder les blocs","Stop and keep blocks"),()->command(id,Action.CANCEL));
+        if (stopping==id) {
+            p.text(tr("Arrêter et garder les blocs déjà posés ?","Stop and keep the blocks already placed?"));
+            p.pair(tr("Confirmer","Confirm"),()->{stopping=-1;command(id,Action.CANCEL);},
+                    tr("Retour","Back"),()->{stopping=-1;p.refresh();});
+        } else p.button(tr("Arrêter et garder les blocs","Stop and keep blocks"),()->{
+            stopping=id;
+            if (!job.paused()) command(id,Action.PAUSE);
+            p.refresh();
+        });
         if (job.phase()==ProgressiveBus.Phase.BUILD && job.cells()==job.totalWrites() && job.paused())
             p.button(tr("Annuler et restaurer","Cancel and restore"),()->command(id,Action.REVIEW_RESTORE));
         if (job.phase()==ProgressiveBus.Phase.BUILD)
@@ -489,11 +499,44 @@ public final class BuilderTools {
                     "After stopping, use Undo to remove the blocks."));
     }
 
+    private static BuilderServer.RouteStats stats;
+    private static boolean expandedReport;
+    private static long stopping=-1;
+    static BusSettings settings() { return busSettings; }
+    static String points() { return (a==null?"A –":"A ✓")+(b==null?"  B –":"  B ✓")+(busSettings.outputC()==null?"  C –":"  C ✓"); }
+
+    private static String range(int low,int high) { return low==high?""+low:low+"–"+high; }
+
+    private static void summary(Panel p) {
+        var cfg=pending.options().bus();
+        int rise=pending.b().getY()-pending.a().getY();
+        String type=stats.glass()>0?tr("Montée en verre","Glass climb"):rise>0?tr("Montée","Climb"):
+                rise<0?tr("Descente","Descent"):tr("Horizontal","Horizontal");
+        p.heading(type+" · "+cfg.width()+(cfg.width()==1?" bit":" bits"));
+        p.text(stats.blocks()+tr(" blocs · "," blocks · ")+stats.repeaters()+tr(" répéteurs"," repeaters"));
+        p.text(tr("Délai · ","Delay · ")+range(stats.low(),stats.high())+" RT");
+        p.text(tr("Sortie estimée · ","Estimated output · ")+range(stats.minPower(),stats.maxPower())+"/15");
+        if (cfg.width()>1 || cfg.branch()!=null)
+            p.text(cfg.branch()==null && !cfg.sync() && cfg.mode()!=fr.guimex.redstoneengineering.builder.BusPlanner.Mode.SYNC
+                    ?tr("Synchronisation désactivée","Sync off"):
+                    cfg.branch()!=null && cfg.copy().independent()?tr("Synchronisés par sortie","Synced by output"):
+                    stats.low()==stats.high()?tr("Bits synchronisés","Bits in sync"):tr("Délais différents","Different delays"));
+        if (cfg.branch()!=null) p.text(cfg.copy().mapping(cfg.width()));
+        p.button((expandedReport?"− ":"+ ")+BusSettings.text("details"),()->{expandedReport=!expandedReport;p.refresh();});
+        if (expandedReport) p.text(report);
+        if (contacts.isEmpty()) {
+            p.primary(BusSettings.text("build"),()->{if (pending!=null) send(p,Tool.BUS,true);});
+            p.pair(tr("Modifier","Edit"),()->{clear();p.tab(0);},tr("Abandonner","Discard"),()->{clear();p.tab(2);});
+        }
+    }
+
     public static void routes(Panel p) {
         var job=ProgressiveBus.status();
         if (job!=null) { chantier(p,job); return; }
-        switch (p.tabs(tr("Zone", "Area"), tr("Trajet", "Path"), "Bus")) {
-            case 0 -> selection(p, false);
+        if (searching || pending!=null || !details.isEmpty()) { selection(p,false);return; }
+        if (!report.isEmpty() && !ghosts.isEmpty()) { selection(p,false);return; }
+        switch (p.tabs("Bus",tr("Trajet","Path"),tr("Zone","Area"))) {
+            case 0 -> bus(p);
             case 1 -> {
                 p.heading(tr("Séparer les fils", "Keep wires apart"));
                 p.text(tr("Vise les blocs sous les fils. De A à B, le tracé suit les marches et évite les obstacles et les fils voisins.",
@@ -522,11 +565,13 @@ public final class BuilderTools {
                 p.text(tr("Auto choisit le trajet avec le moins de répéteurs, puis le plus court, puis celui qui tourne le moins. Départ à 15. Chaque répéteur ajoute 1 RT (0,1 s).",
                         "Auto favors fewer repeaters, then shorter paths, then fewer turns. Start at strength 15. Each repeater adds 1 RT (0.1 s)."));
             }
-            case 2 -> bus(p);
+            case 2 -> selection(p,false);
         }
     }
 
     private static void bus(Panel p) {
+        busSettings.show(p,a,b,via);
+        if (busSettings.submenu() || !busSettings.advanced() && editing==0) return;
         if (editing==0) {
             p.button(tr("Retrouver un bus depuis A","Find bus from A"),()->{
                 if (a==null) { p.message(tr("Fixe A sur le premier fil.","Set A on the first wire.")); return; }
@@ -543,7 +588,6 @@ public final class BuilderTools {
                 editing=-editing;
             },tr("Quitter la sélection","Deselect"),()->{editing=0;refresh(p);});
         }
-        busSettings.show(p,a,b,via);
         if (!busSettings.advanced()) return;
         p.heading(tr("Deux bus 3D","Two 3D buses"));
         p.text(tr("Enregistre A et B, puis marque la seconde paire. Le tracé commence par la paire active. Les deux bus partagent les réglages 3D.",
@@ -585,7 +629,11 @@ public final class BuilderTools {
 
     private static void selection(Panel p, boolean build) {
         if (build && !volumeWarning().isEmpty()) p.text(volumeWarning());
-        if (!report.isEmpty() && contacts.isEmpty()) p.text(report);
+        boolean organized=!build && pending!=null && stats!=null;
+        if (organized) {
+            summary(p);
+            if (contacts.isEmpty()) return;
+        } else if (!report.isEmpty() && contacts.isEmpty()) p.text(report);
         if (searching) {
             p.button(tr("Arrêter le calcul","Stop calculation"),()->refresh(p));
             return;
@@ -632,7 +680,7 @@ public final class BuilderTools {
                 if (pending != null) send(p, pending.tool(), true);
             }, tr("Abandonner", "Discard"), () -> refresh(p));
         }
-        if (!contacts.isEmpty()) p.text(report);
+        if (!contacts.isEmpty() && !organized) p.text(report);
         p.pair(tr("Fixer A", "Set A"), () -> mark(p, true), tr("Fixer B", "Set B"), () -> mark(p, false));
         if (!build && retryAuto && a!=null && b!=null)
             p.button(tr("Réessayer en Auto","Retry on Auto"),()->{busSettings.auto();planBus(p,0,false);});
@@ -858,7 +906,7 @@ public final class BuilderTools {
                     p.refresh();
                 }
                 var stage=ProgressiveBus.status();
-                if (stage!=null && stage.active()) { report=""; p.refresh(); return; }
+                if (stage!=null && stage.active()) { clear(); p.top(); return; }
                 if (request.options().edit()==1) {
                     var found=BusLibrary.selection();
                     if (found!=null) {
@@ -884,6 +932,8 @@ public final class BuilderTools {
                     retryAuto=request.second()==null && config.width()>1
                             && config.mode()!=fr.guimex.redstoneengineering.builder.BusPlanner.Mode.AUTO;
                 }
+                stats=reply.stats();
+                expandedReport=false;
                 pending = token == 0 ? null : request;
                 p.message(token == 0 ? report : tr("Vérifie l’aperçu avant de confirmer.", "Review the preview before confirming."));
                 contacts=reply.contacts();

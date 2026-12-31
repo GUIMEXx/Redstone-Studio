@@ -149,7 +149,7 @@ public final class CalculationJourney implements FabricClientGameTest {
         click(game,"Bus · 8 bits");
         game.waitTicks(50);
         game.takeScreenshot("R07E-resultat");
-        game.waitFor(c->shown(c,"Confirmer"),260);
+        game.waitFor(c->shown(c,"Construire"),260);
         server.runOnServer(s->{
             for (int i=0;i<8;i++) {
                 if (!s.overworld().getBlockState(A.south(i*2)).isAir()
@@ -158,7 +158,7 @@ public final class CalculationJourney implements FabricClientGameTest {
             }
             System.out.println("R07E preview intact");
         });
-        click(game,"Confirmer");
+        click(game,"Construire");
         game.waitFor(_->ProgressiveBus.status()!=null && !ProgressiveBus.status().active(),500);
         if (ProgressiveBus.status().phase()!=ProgressiveBus.Phase.DONE) throw new AssertionError(ProgressiveBus.status());
         game.takeScreenshot("R07E-confirmation");

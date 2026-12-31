@@ -37,7 +37,7 @@ public final class BusPlanner {
             };
         }
     }
-    public enum Material { WOOL, CONCRETE, GLASS }
+    public enum Material { WOOL, CONCRETE, GLASS, TERRACOTTA }
     // TOWER désigne le verre à la montée et la spirale à la descente.
     public enum Vertical { AUTO, STAIR, COMPACT, TOWER }
     public record Finish(Material material,@NonNull DyeColor color) {}
@@ -141,7 +141,12 @@ public final class BusPlanner {
         public boolean valid() {
             return copy!=null && copy.valid(width) && (branch==null?copy.equals(BusCopy.ALL):!audit)
                     && minOutput>=1 && minOutput<=15 && validSizes() && outlets.size()<width && (!split() || branch==null && !audit) && width>=1 && width<=limit && width<=MAX_BITS && limit<=256 && pitch>=2 && pitch<=16 && columns>=1
-                    && columns<=256 && start!=null && end!=null && base!=null && mode!=null;
+                    && columns<=256 && start!=null && end!=null && validFinish(base) && mode!=null
+                    && (replace==null || validFinish(replace)) && overrides.size()<=MAX_BITS
+                    && overrides.entrySet().stream().allMatch(e->e.getKey()>=0 && e.getKey()<MAX_BITS && validFinish(e.getValue()));
+        }
+        private static boolean validFinish(Finish value) {
+            return value!=null && value.material()!=null && !Objects.isNull(value.color());
         }
     }
 

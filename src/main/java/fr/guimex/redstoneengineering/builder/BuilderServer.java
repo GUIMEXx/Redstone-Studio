@@ -108,7 +108,11 @@ public final class BuilderServer {
     public record Contact(int bit, BlockPos wire, @NonNull BlockPos neighbor, int otherBit) {
         Contact(int bit,BlockPos wire,BlockPos neighbor) { this(bit,wire,Objects.requireNonNull(neighbor),-1); }
     }
-    public record Result(long token, String report, String data, List<@NonNull Ghost> ghosts, List<Contact> contacts,Set<BlockPos> connections) {
+    public record RouteStats(int blocks,int repeaters,int low,int high,int minPower,int maxPower,int glass) {}
+    public record Result(long token, String report, String data, List<@NonNull Ghost> ghosts, List<Contact> contacts,Set<BlockPos> connections,RouteStats stats) {
+        Result(long token,String report,String data,List<@NonNull Ghost> ghosts,List<Contact> contacts,Set<BlockPos> connections) {
+            this(token,report,data,ghosts,contacts,connections,null);
+        }
         Result(long token,String report,String data,List<@NonNull Ghost> ghosts,List<Contact> contacts) {
             this(token,report,data,ghosts,contacts,Set.of());
         }
@@ -396,7 +400,7 @@ public final class BuilderServer {
             counts.forEach((name,n)->note.append(" · ").append(n).append(" × ").append(name));
             long token=++serial;
             pending=new Preview(token,r,change,server.getTickCount()+600L,Permissions.revision());
-            return new Result(token,note.toString(),"",List.copyOf(ghosts),change.contacts,result.connections());
+            return new Result(token,note.toString(),"",List.copyOf(ghosts),change.contacts,result.connections(),result.stats());
         }
     }
 
@@ -499,7 +503,7 @@ public final class BuilderServer {
             }
             var proposal=preview(server,player,r,new Change(result.edits(),true,Right.BULK,result.guard(),result.contacts(),BusLibrary.creation(r,result.edits())),result.report());
             return proposal.token()==0?proposal:new Result(proposal.token(),proposal.report(),proposal.data(),
-                    proposal.ghosts(),proposal.contacts(),result.connections());
+                    proposal.ghosts(),proposal.contacts(),result.connections(),result.stats());
         }
         if (r.tool != Tool.LANE) {
             for (var point : List.<@NonNull BlockPos>of(a, b)) {

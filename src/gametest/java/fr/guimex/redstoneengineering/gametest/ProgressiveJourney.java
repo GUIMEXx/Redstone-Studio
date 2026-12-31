@@ -95,6 +95,7 @@ public final class ProgressiveJourney implements FabricClientGameTest {
         WorkbenchGameTest.click(game,"Reprendre");
         game.waitFor(_->stage().writes()>written,40);
         WorkbenchGameTest.click(game,"Arrêter et garder les blocs");
+        WorkbenchGameTest.click(game,"Confirmer");
         waitPhase(game,Phase.STOPPED);
         game.getInput().pressKey(InputConstants.KEY_F7);
         game.waitFor(c->c.gui.screen()==null,30);

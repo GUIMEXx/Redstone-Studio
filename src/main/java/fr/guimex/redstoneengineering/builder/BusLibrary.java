@@ -57,7 +57,7 @@ public final class BusLibrary {
             boolean material=false;
             for(var color:net.minecraft.world.item.DyeColor.values())
                 if (state.is(Blocks.WOOL.pick(color)) || state.is(Blocks.CONCRETE.pick(color))
-                        || state.is(Blocks.STAINED_GLASS.pick(color))) { material=true; break; }
+                        || state.is(Blocks.DYED_TERRACOTTA.pick(color)) || state.is(Blocks.STAINED_GLASS.pick(color))) { material=true; break; }
             if (!material) throw new IllegalArgumentException();
         }
         return result;

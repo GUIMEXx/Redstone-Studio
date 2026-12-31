@@ -110,7 +110,7 @@ final class BusWorld implements BusPlanner.Space {
         if (after.is(Blocks.REDSTONE_WIRE) || after.is(Blocks.REPEATER)) return 0;
         for(var dye:net.minecraft.world.item.DyeColor.values())
             if (after.is(Blocks.WOOL.pick(dye)) || after.is(Blocks.CONCRETE.pick(dye))
-                    || after.is(Blocks.STAINED_GLASS.pick(dye))) return 0xff000000|dye.getTextureDiffuseColor();
+                    || after.is(Blocks.DYED_TERRACOTTA.pick(dye)) || after.is(Blocks.STAINED_GLASS.pick(dye))) return 0xff000000|dye.getTextureDiffuseColor();
         return 0;
     }
 
@@ -119,6 +119,7 @@ final class BusWorld implements BusPlanner.Space {
             case WOOL -> Blocks.WOOL.pick(style.color()).defaultBlockState();
             case CONCRETE -> Blocks.CONCRETE.pick(style.color()).defaultBlockState();
             case GLASS -> Blocks.STAINED_GLASS.pick(style.color()).defaultBlockState();
+            case TERRACOTTA -> Blocks.DYED_TERRACOTTA.pick(style.color()).defaultBlockState();
         };
     }
 
@@ -235,7 +236,10 @@ final class BusWorld implements BusPlanner.Space {
                 +tr(". Réduis la largeur ou déplace les repères.",". Reduce width or move the markers.");
     }
 
-    record Result(List<Edit> edits,String report,Map<BlockPos,BlockState> guard,List<BuilderServer.Contact> contacts,Set<BlockPos> connections) {
+    record Result(List<Edit> edits,String report,Map<BlockPos,BlockState> guard,List<BuilderServer.Contact> contacts,Set<BlockPos> connections,BuilderServer.RouteStats stats) {
+        Result(List<Edit> edits,String report,Map<BlockPos,BlockState> guard,List<BuilderServer.Contact> contacts,Set<BlockPos> connections) {
+            this(edits,report,guard,contacts,connections,null);
+        }
         Result(List<Edit> edits,String report,Map<BlockPos,BlockState> guard) {this(edits,report,guard,List.of(),Set.of());}
     }
     private Result fail(String reason) { return new Result(List.of(),reason,Map.of()); }
@@ -271,7 +275,7 @@ final class BusWorld implements BusPlanner.Space {
         var result=world.prepareSide();
         blocker=world.blockedAt();
         return new Result(result.edits(),"Auto · A "+a.label()+" · B "+b.label()+" · "+result.report(),
-                result.guard(),result.contacts(),result.connections());
+                result.guard(),result.contacts(),result.connections(),result.stats());
     }
 
     private static List<BlockPos> translate(List<BlockPos> row,BlockPos origin) {
@@ -420,7 +424,8 @@ final class BusWorld implements BusPlanner.Space {
             String report=config.width()+" bits · "+signals.size()+tr(" cases · "," cells · ")+relays+
                     tr(" relais · "," repeaters · ")+low+(low==high?"":"–"+high)+tr(" RT · sortie min. "," RT · min output ")+minimum+
                     (glassSteps>0?tr(" · verre auto × "," · auto glass × ")+glassSteps:"")+" · ";
-            return new Result(List.copyOf(bases),report,Collections.unmodifiableMap(guard),List.of(),Set.copyOf(connections));
+            return new Result(List.copyOf(bases),report,Collections.unmodifiableMap(guard),List.of(),Set.copyOf(connections),
+                    new BuilderServer.RouteStats(bases.size(),relays,low,high,minimum,minimum,glassSteps));
         }
 
         Result advance(BusPlanner.Slices slice) {
@@ -436,7 +441,8 @@ final class BusWorld implements BusPlanner.Space {
             return new Result(List.copyOf(bases),config.width()+" bits · "+signals.size()
                     +tr(" cases · "," cells · ")+relays+tr(" relais · "," repeaters · ")+(relays/config.width())
                     +tr(" RT estimés · sortie prévue "," estimated RT · predicted output ")+output+tr(" · entrée supposée 15. "," · assumed input 15. "),
-                    Collections.unmodifiableMap(guard),List.of(),Set.copyOf(connections));
+                    Collections.unmodifiableMap(guard),List.of(),Set.copyOf(connections),
+                    new BuilderServer.RouteStats(bases.size(),relays,relays/config.width(),relays/config.width(),output,output,0));
         }
 
         private boolean append() {
@@ -492,7 +498,7 @@ final class BusWorld implements BusPlanner.Space {
             case NORTH -> "−Z";
             default -> "+Z";
         };
-        return new Result(result.edits(),"Auto · "+axis+" · "+result.report(),result.guard(),result.contacts(),result.connections());
+        return new Result(result.edits(),"Auto · "+axis+" · "+result.report(),result.guard(),result.contacts(),result.connections(),result.stats());
     }
 
     private BlockPos endpoint(BlockPos origin,BusPlanner.Layout layout,int bit,Direction right,List<BlockPos> row) {
@@ -867,7 +873,8 @@ final class BusWorld implements BusPlanner.Space {
             }
             if (config.split()) report=(config.outlets().size()+1)+tr(" sorties · "," outputs · ")+report;
             if (glassSteps>0) report=tr("Montée · verre auto × ","Climb · auto glass × ")+glassSteps+" · "+report;
-            return new Result(List.copyOf(edits),report,Collections.unmodifiableMap(guard),List.copyOf(contacts),Set.copyOf(connections));
+            return new Result(List.copyOf(edits),report,Collections.unmodifiableMap(guard),List.copyOf(contacts),Set.copyOf(connections),
+                    new BuilderServer.RouteStats(edits.size(),repeaters,low,high,min,max,glassSteps));
         }
     }
 

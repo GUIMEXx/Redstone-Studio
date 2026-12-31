@@ -136,7 +136,7 @@ final class BusJourney {
         mark(3,-3,false);
         click("Garder cette vue");
         click("Bus");
-        click("Réglages avancés");
+        click("Paramètres avancés");
         width(2);
         // Les deux paires sont encore identiques, donc superposées.
         click(BOTH);

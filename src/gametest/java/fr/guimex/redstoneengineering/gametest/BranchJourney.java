@@ -228,7 +228,7 @@ public final class BranchJourney implements FabricClientGameTest {
         AutoDustScreenGameTest.setDisplay(game,1920,1080,3,"fr_fr");
         game.getInput().pressKey(InputConstants.KEY_F7);
         game.waitForScreen(Panel.class);
-        for (var label:List.of("Routage et bus","Bus","Bus vertical · 8 bits gris","Choisir la sortie C","Réglages avancés"))
+        for (var label:List.of("Routage et bus","Bus","Paramètres avancés","Bus vertical · 8 bits gris","Choisir la sortie C"))
             WorkbenchGameTest.click(game,label);
         game.runOnClient(c->Objects.requireNonNull(c.gui.screen()).children().stream().filter(EditBox.class::isInstance)
                 .<EditBox>map(EditBox.class::cast).findFirst().orElseThrow().setValue("2,5"));

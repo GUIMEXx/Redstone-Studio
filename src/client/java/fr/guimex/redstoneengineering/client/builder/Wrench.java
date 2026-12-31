@@ -202,7 +202,7 @@ public final class Wrench {
                 changed();
             }
             case COPY -> BuilderTools.changeSlot(n);
-            case ROUTE -> bus = Math.floorMod(bus + n, 8);
+            case ROUTE -> bus = Math.floorMod(bus + n, 32);
             case ROM -> RomWrench.scroll(n);
         }
         return true;
@@ -328,7 +328,7 @@ public final class Wrench {
             case BUILD, TUNE, ROM -> 1;
             case SELECT -> 0;
             case COPY -> 3;
-            case ROUTE -> bus == 0 ? 1 : 2;
+            case ROUTE -> 0;
         });
     }
 }

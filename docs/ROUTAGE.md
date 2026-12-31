@@ -1,6 +1,14 @@
-# Stratégies de routage du bus
+# Routage et bus
 
-Dans **F7 → Bâtir → Routage et bus → Bus → Réglages avancés**, cliquer sur **Mode** pour passer au choix suivant. Le changement invalide l’aperçu. **Auto** reste le mode initial. **Sync**, **Passage imposé** et **Côté imposé** restent disponibles. Le bouton **Aligner les délais** est indépendant des six stratégies.
+Dans **F7 → Bâtir → Routage et bus**, choisis A et B, la largeur, le sens des bits et le bloc. La Multiclé permet de fixer A au clic gauche et B au clic droit. Utilise Maj + clic droit pour ajouter C ou répète ce geste sur C pour la retirer. **Voir le trajet** prépare un aperçu. **Construire** confirme la pose.
+
+Clique sur le bloc pour choisir la laine, le béton, le verre ou la terre cuite, puis une couleur. **Confirmer** mémorise le bloc. Les marches qui le demandent utilisent automatiquement le verre de la même couleur. Pour descendre, privilégie un support conducteur. Dans **Paramètres avancés → Couleurs des bits**, choisis une palette automatique ou personnalise chaque bit. Réduire temporairement la largeur conserve les choix des bits masqués.
+
+Les grands aperçus passent automatiquement en construction progressive. La barre compte les modifications réellement posées. Pour le retirer pendant la pose, mets le chantier en pause et choisis **Annuler et restaurer**, puis confirme le retrait après vérification. Pour garder les blocs déjà posés, choisis **Arrêter et garder les blocs** et confirme.
+
+## Stratégies de routage du bus
+
+Dans **F7 → Bâtir → Routage et bus → Bus → Paramètres avancés**, cliquer sur **Mode** pour passer au choix suivant. Le changement invalide l’aperçu. **Auto** reste le mode initial. **Sync**, **Passage imposé** et **Côté imposé** restent disponibles. Le bouton **Synchroniser les bits** est indépendant des six stratégies.
 
 ## Comment les candidats sont comparés
 
@@ -39,7 +47,7 @@ Les limites restent de 32 bits et 8 192 cellules. Une recherche dispose initiale
 
 Dans **Routage et bus → Bus**, A alimente B en entier. Viser le support de C puis choisir **Sortie C visée** pour dupliquer le bus. Le préréglage vertical à 8 bits est un bon point de départ. Le choisir avant de désigner C, car il réinitialise les sorties.
 
-Dans **Réglages avancés**, laisser le champ vide pour tout copier ou saisir des indices à partir de zéro, par exemple `5`, `1-4` ou `0,3,5,12`. Le moteur classe les indices par ordre croissant et compacte la rangée C selon l’axe et le pas de B. Ainsi `2,5` donne A2 → C0 et A5 → C1. Les doublons sont refusés. **Retirer C** rétablit A vers B et efface la sélection. Le panneau **Sorties** répartit les bits sans les dupliquer et conserve les groupes, l’alternance et les tailles personnalisées.
+Dans **Paramètres avancés**, laisser le champ vide pour tout copier ou saisir des indices à partir de zéro, par exemple `5`, `1-4` ou `0,3,5,12`. Le moteur classe les indices par ordre croissant et compacte la rangée C selon l’axe et le pas de B. Ainsi `2,5` donne A2 → C0 et A5 → C1. Les doublons sont refusés. **Retirer C** rétablit A vers B et efface la sélection. Le panneau **Sorties** répartit les bits sans les dupliquer et conserve les groupes, l’alternance et les tailles personnalisées.
 
 La synchronisation globale, active par défaut avec C, aligne tous les bits des deux sorties sur le délai maximal. Le mode **par sortie** calcule un maximum pour B et un autre pour C. Cela suppose des entrées simultanées. Les réglages de délai propres à une sortie se font après la bifurcation. Chaque trajet inclut le délai des relais communs une fois et la construction ne les pose qu’une fois.
 
@@ -47,7 +55,7 @@ Sur une liaison A–B droite et horizontale sans passage imposé, le moteur essa
 
 ## Construire un bus par sections
 
-Dans **Routage et bus → Bus → Réglages avancés**, activer **Pose par sections**. Le calcul inclut les virages, les escaliers et les dérivations que le planificateur peut isoler. Au-delà des 8 192 cellules du routeur général, le mode par sections est demandé automatiquement pour un bus simple. Les positions de A et B sont incluses. Une distance de 300 blocs correspond donc à 301 positions par bit.
+Dans **Routage et bus → Bus → Paramètres avancés**, activer **Construire par étapes**. Le calcul inclut les virages, les escaliers et les dérivations que le planificateur peut isoler. Au-delà des 8 192 cellules du routeur général, le mode par sections est demandé automatiquement pour un bus simple. Les positions de A et B sont incluses. Une distance de 300 blocs correspond donc à 301 positions par bit.
 
 - Activer la création des supports. Pour un pas différent à la sortie, choisir **Pas en B**. Tous les blocs du couloir et son voisinage doivent être libres et chargés. Le mod ne force aucun chargement. Laisser les entrées débranchées jusqu'au contrôle final.
 - Un passage ou une sortie C peut guider le calcul. Pour des ports personnalisés ou deux pas différents, utiliser un bus simple sans C ni passage. Le remplacement de matériaux et la distribution historique restent dans le routeur général. Avant confirmation, le moteur peut recalculer jusqu’à huit fois autour de blocs rencontrés. Après confirmation, un conflit arrête la pose.

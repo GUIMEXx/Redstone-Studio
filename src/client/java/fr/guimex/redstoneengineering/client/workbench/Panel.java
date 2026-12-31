@@ -365,7 +365,8 @@ public final class Panel extends Screen implements Navigation.Page {
         barNames.clear();
         tabButtons.clear();
         bodyStart = HEADER;
-        var box = WindowBounds.fit(width, height, windowX, windowY, preferredWidth, preferredHeight);
+        int initialHeight=page==Workbench.Page.ROUTE && preferredHeight<0?346:preferredHeight;
+        var box = WindowBounds.fit(width, height, windowX, windowY, preferredWidth, initialHeight);
         x = full ? 0 : box.x();
         w = full ? width : box.width();
         h = preferredHeight < 0 && page == Workbench.Page.HOME ? Math.min(box.height(), 196) : box.height();
@@ -480,6 +481,12 @@ public final class Panel extends Screen implements Navigation.Page {
         row.source = source;
         row.ink = color;
         rows.add(row);
+    }
+
+    public void hint(String label,String tip,Runnable action) {
+        var button=command(9,0,w-22,label,action);
+        button.setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.literal(Objects.requireNonNull(tip))));
+        widgets(button);
     }
 
     public void button(String label, Runnable action) {

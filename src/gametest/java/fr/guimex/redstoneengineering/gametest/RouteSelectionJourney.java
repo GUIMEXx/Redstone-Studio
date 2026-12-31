@@ -50,7 +50,7 @@ public final class RouteSelectionJourney implements FabricClientGameTest {
         game.waitForScreen(Panel.class);
         click(game,"Routage et bus");
         click(game,"Bus");
-        click(game,"Réglages avancés");
+        click(game,"Paramètres avancés");
         cycle(game,"fr",List.of("Auto","Compact","Rapide","Économe","Sync","Passage imposé",
                 "Côté imposé","Court","Ordonné","Équilibré"));
         AutoDustScreenGameTest.setDisplay(game,1920,1080,3,"en_us");

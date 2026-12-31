@@ -178,10 +178,15 @@ final class ShapeJourney {
         close();
         mark(3,10,false);
         click("Bus");
-        for (int i=0;i<8 && !has("8 bits");i++) click(" bits");
-        require(has("8 bits") && has("Bit 0"),"Largeur ou bit initial");
-        click("Tracer le bus");
-        require(!has("Confirmer"),"Bus entier hors de portée confirmé");
+        click("8");
+        require(has("8 bits"),"Largeur");
+        click("Paramètres avancés");
+        click("Couleurs des bits");
+        click("Couleurs automatiques");
+        require(has("0"),"Bit initial");
+        click("Retour");
+        click("Voir le trajet");
+        require(!has("Confirmer") && !has("Construire"),"Bus entier hors de portée confirmé");
         verifyLanes(0);
         close();
         for (int bit=0;bit<8;bit++) {

@@ -64,6 +64,7 @@
       "fr.guimex.redstoneengineering.gametest.PairedBusJourney",
       "fr.guimex.redstoneengineering.client.builder.ConstructionDetailsJourney",
       "fr.guimex.redstoneengineering.builder.MultiVerticalJourney",
+      "fr.guimex.redstoneengineering.client.builder.RoutingUiJourney",
       "fr.guimex.redstoneengineering.client.builder.WrenchOutputJourney",
       "fr.guimex.redstoneengineering.builder.WestJourney",
       "fr.guimex.redstoneengineering.builder.CalculationJourney",

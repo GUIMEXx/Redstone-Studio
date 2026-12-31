@@ -29,7 +29,7 @@ final class BusSettings {
     private int minOutput=1;
     private int width=2,pitch=2,columns=4,bit=-1;
     private boolean sync=true,stairs=true,supports=true,advanced;
-    private boolean pickingBit;
+
     private final HashMap<Integer,BlockPos> pinsA=new HashMap<>(),pinsB=new HashMap<>();
     private boolean reverse;
     private int port;
@@ -68,6 +68,7 @@ final class BusSettings {
         base=cfg.base();
         overrides.clear();
         overrides.putAll(cfg.overrides());
+        colors=overrides.isEmpty()?Colors.UNIFORM:Colors.CUSTOM;
         branch=cfg.branch();
         independent=cfg.copy().independent();
         copyText=String.join(",",cfg.copy().bits().stream().map(i->i.toString()).toList());
@@ -87,7 +88,7 @@ final class BusSettings {
         replace=null;
         BuilderTools.automaticPath();
     }
-    private int firstBit;
+
     private Finish base=new Finish(Material.WOOL,DyeColor.BLUE), replace;
     private final HashMap<Integer,Finish> overrides=new HashMap<>();
     private BlockPos branch;
@@ -123,10 +124,15 @@ final class BusSettings {
 
     Config snapshot(int bits,boolean audit) {
         return new Config(bits==0?width:bits,LIMIT,start,end,pitch,columns,mode,sync,stairs,supports,
-                base,overrides,branch,replace,audit,bits==1?List.of():outlets,alternating,bits==1?List.of():sizes(),minOutput,
+                base,active(bits==0?width:bits),branch,replace,audit,bits==1?List.of():outlets,alternating,bits==1?List.of():sizes(),minOutput,
                 branch==null?BusCopy.ALL:BusCopy.parse(copyText,independent),ascent,descent);
     }
-    void width(int bits) { if (width!=bits) resetPorts(); width=bits; bit=-1; firstBit=0; pickingBit=false; }
+    void width(int bits) {
+        if (width!=bits) resetPorts();
+        width=bits;
+        if (Wrench.mode==Wrench.Mode.ROUTE) Wrench.bus=bits-1;
+        bit=-1;
+    }
     void resetBranch() { pickingOutputs=false;clearCopy();replace=null;outlets.clear();custom=null;showOutputs=alternating=false; }
 
     boolean pickingOutputs;
@@ -281,50 +287,148 @@ final class BusSettings {
         p.message(count+tr(" bits proposés. Vérifie A et B."," suggested bits. Check A and B."));
     }
 
-    private void finish(Panel p,Finish choice) {
-        if (bit<0) { base=choice; overrides.clear(); }
-        else overrides.put(bit,choice);
-        BuilderTools.refresh(p);
+    private enum Colors { UNIFORM, AUTO, CUSTOM }
+    private Colors colors=Colors.UNIFORM;
+    private Finish draft;
+    private boolean colorsPage;
+    Finish draftChoice() { return draft; }
+    boolean hints=true;
+    private static final java.nio.file.Path PREFS=net.fabricmc.loader.api.FabricLoader.getInstance()
+            .getConfigDir().resolve("redstone-studio-routing.properties");
+
+    BusSettings() {
+        var values=new java.util.Properties();
+        if (java.nio.file.Files.isRegularFile(PREFS)) try (var in=java.nio.file.Files.newInputStream(PREFS)) {
+            values.load(in);
+            hints=Boolean.parseBoolean(values.getProperty("hints","true"));
+            base=new Finish(Material.valueOf(values.getProperty("material","WOOL")),
+                    DyeColor.valueOf(Objects.requireNonNull(values.getProperty("color","BLUE"))));
+        } catch (java.io.IOException | IllegalArgumentException ignored) {
+            // Les préférences sont facultatives, indépendantes du monde.
+        }
     }
 
-    private void palette(Panel p,Finish style) {
-        if (advanced || bit>=0) p.pair(tr("Tout le bus","Whole bus"),()->{bit=-1;pickingBit=false;p.refresh();},
-                bit<0?tr("Choisir un bit","Choose bit"):"Bit "+bit,()->{pickingBit=!pickingBit;p.refresh();});
-        if (pickingBit && (advanced || bit>=0)) {
-            var bits=new ArrayList<Panel.Choice>();
-            for (int i=firstBit;i<Math.min(width,firstBit+8);i++) {
-                int n=i;
-                bits.add(new Panel.Choice(""+i,ItemStack.EMPTY,i==bit,()->{bit=n;pickingBit=false;p.refresh();}));
-            }
-            if (!bits.isEmpty()) p.choices(bits,Math.min(8,width),false);
-            if (width>8) p.pair("− 8",()->{firstBit=Math.max(0,firstBit-8);p.refresh();},
-                    "+ 8",()->{if(firstBit+8<width)firstBit+=8;p.refresh();});
+    private void save(Panel p) {
+        var values=new java.util.Properties();
+        values.setProperty("material",base.material().name());
+        values.setProperty("color",base.color().name());
+        values.setProperty("hints",Boolean.toString(hints));
+        try (var out=java.nio.file.Files.newOutputStream(PREFS)) {
+            values.store(out,null);
+        } catch (java.io.IOException error) {
+            p.message(tr("Préférences non enregistrées.","Could not save preferences."));
         }
-        p.heading((bit<0?tr("Bus","Bus"):"Bit "+bit)+" · "+BuilderTools.dyeName(style.color()));
+    }
+
+    static @NonNull String text(String key) {
+        return Objects.requireNonNull(net.minecraft.network.chat.Component.translatable("routing.redstoneengineering."+key).getString());
+    }
+
+    private static @NonNull ItemStack icon(Finish style) {
+        var block=switch(style.material()) {
+            case WOOL -> Blocks.WOOL.pick(style.color());
+            case GLASS -> Blocks.STAINED_GLASS.pick(style.color());
+            case CONCRETE -> Blocks.CONCRETE.pick(style.color());
+            case TERRACOTTA -> Blocks.DYED_TERRACOTTA.pick(style.color());
+        };
+        return new ItemStack(Objects.requireNonNull(block));
+    }
+
+    private ItemStack cachedIcon;
+    private Finish cachedBase;
+    @NonNull ItemStack blockIcon() {
+        if (cachedBase!=base) { cachedBase=base; cachedIcon=icon(base); }
+        return Objects.requireNonNull(cachedIcon);
+    }
+
+    int bits() { return width; }
+    boolean submenu() { return draft!=null || colorsPage; }
+
+    private Finish style(int i) {
+        return switch(colors) {
+            case UNIFORM -> base;
+            case AUTO -> new Finish(base.material(),Objects.requireNonNull(DyeColor.values()[i%16]));
+            case CUSTOM -> overrides.getOrDefault(i,base);
+        };
+    }
+
+    private java.util.Map<Integer,Finish> active(int count) {
+        if (colors==Colors.UNIFORM) return java.util.Map.of();
+        var result=new HashMap<Integer,Finish>();
+        for (int i=0;i<Math.min(LIMIT,count);i++) result.put(i,style(i));
+        return result;
+    }
+
+    private void finish(Panel p,Finish choice) {
+        if (bit<0) { base=choice; save(p); }
+        else overrides.put(bit,choice);
+        draft=null;
+        bit=-1;
+        BuilderTools.refresh(p);
+        p.top();
+    }
+
+    private void block(Panel p,Finish choice,Runnable action) {
+        var item=icon(choice);
+        p.choices(List.of(new Panel.Choice(Objects.requireNonNull(item.getHoverName().getString()),item,false,action)),1,false);
+    }
+
+    private void palette(Panel p) {
+        var current=draft;
+        p.heading(bit<0?text("material"):"Bit "+bit);
         var materials=new ArrayList<Panel.Choice>();
         for (var material:Material.values()) {
-            String name=switch(material) {
-                case WOOL -> tr("Laine","Wool");
-                case GLASS -> tr("Verre","Glass");
-                case CONCRETE -> tr("Béton","Concrete");
-            };
-            materials.add(new Panel.Choice(name,ItemStack.EMPTY,style.material()==material,
-                    ()->finish(p,new Finish(material,style.color()))));
+            var choice=new Finish(material,current.color());
+            materials.add(new Panel.Choice(text(material.name().toLowerCase(java.util.Locale.ROOT)),icon(choice),
+                    current.material()==material,()->{draft=choice;p.refresh();}));
         }
-        p.choices(materials,3,false);
-        var colors=new ArrayList<Panel.Choice>();
+        p.choices(materials,2,false);
+        p.heading(text("color"));
+        var swatches=new ArrayList<Panel.Choice>();
         for (var color:DyeColor.values()) {
-            var block=switch(style.material()) {
-                case WOOL -> Blocks.WOOL.pick(color);
-                case GLASS -> Blocks.STAINED_GLASS.pick(color);
-                case CONCRETE -> Blocks.CONCRETE.pick(color);
-            };
-            colors.add(new Panel.Choice(Objects.requireNonNull(BuilderTools.dyeName(color)),new ItemStack(Objects.requireNonNull(block)),style.color()==color,
-                    ()->finish(p,new Finish(style.material(),color))));
+            var choice=new Finish(current.material(),Objects.requireNonNull(color));
+            var item=icon(choice);
+            swatches.add(new Panel.Choice(Objects.requireNonNull(item.getHoverName().getString()),item,
+                    color==current.color(),()->{draft=choice;p.refresh();}));
         }
-        p.choices(colors,8,true);
-        if (bit<0 && !overrides.isEmpty()) p.text(tr("Ce choix remplace les réglages de chaque fil.",
-                "This replaces the settings for every line."));
+        p.choices(swatches,4,true);
+        block(p,current,()->finish(p,current));
+        if (bit>=0) p.button(text("all"),()->{base=current;overrides.clear();colors=Colors.UNIFORM;bit=-1;draft=null;save(p);BuilderTools.refresh(p);p.top();});
+        if (current.material()==Material.GLASS) p.text(text("glass_warning"));
+        p.primary(tr("Confirmer","Confirm"),()->finish(p,current));
+        p.button(tr("Retour","Back"),()->{draft=null;bit=-1;p.top();});
+    }
+
+    private void colorPage(Panel p) {
+        p.heading(text("bits"));
+        var options=new ArrayList<Panel.Choice>();
+        for (var value:Colors.values()) options.add(new Panel.Choice(text(value.name().toLowerCase(java.util.Locale.ROOT)),
+                ItemStack.EMPTY,colors==value,()->{
+                    if (value==Colors.CUSTOM && overrides.isEmpty()) overrides.putAll(active(width));
+                    colors=value;
+                    BuilderTools.refresh(p);
+                }));
+        p.choices(options,1,false);
+        if (colors==Colors.UNIFORM) block(p,base,()->{draft=base;p.top();});
+        else {
+            var bits=new ArrayList<Panel.Choice>();
+            for (int i=0;i<width;i++) {
+                int n=i;
+                bits.add(new Panel.Choice(""+n,icon(style(n)),false,()->{
+                    if (colors==Colors.AUTO) {
+                        overrides.putAll(active(width));
+                        colors=Colors.CUSTOM;
+                    }
+                    bit=n;
+                    draft=style(n);
+                    p.top();
+                }));
+            }
+            p.choices(bits,4,false);
+        }
+
+        p.button(text("reset"),()->{overrides.clear();colors=Colors.UNIFORM;BuilderTools.refresh(p);});
+        p.button(tr("Retour","Back"),()->{colorsPage=false;p.top();});
     }
 
     private void suggestWidth(Panel panel,BlockPos a,BlockPos b) {
@@ -375,10 +479,10 @@ final class BusSettings {
         return "";
     }
 
-    private void copySettings(Panel p) {
+    private void copySettings(Panel p,BlockPos a,BlockPos b) {
         if (branch==null) p.text(tr("Pour envoyer aussi le signal ailleurs, vise une sortie C.","To send the signal to a second output, aim at C."));
         p.pair(tr("Choisir la sortie C","Set output C"),()->{
-            var error=chooseC(null,null,false);
+            var error=chooseC(a,b,false);
             if (!error.isEmpty()) { p.message(error);return; }
             BuilderTools.refresh(p);
         },tr("Retirer C","Clear C"),()->{clearCopy();BuilderTools.refresh(p);});
@@ -414,30 +518,80 @@ final class BusSettings {
         BuilderTools.refresh(p);
     }
 
+    private boolean activeGlass() {
+        for (int i=0;i<width;i++) if (style(i).material()==Material.GLASS) return true;
+        return false;
+    }
+
     void show(Panel p,BlockPos a,BlockPos b,BlockPos via) {
-        p.heading(tr("Départ et arrivée","Start and end"));
-        if (a==null || b==null)
-            p.text(a==null?tr("Vise le premier bloc du bus, puis choisis A.","Aim at the first block and set A."):
-                    tr("Vise le dernier bloc du bus, puis choisis B.","Aim at the last block and set B."));
-        p.pair(tr("Départ A","Start A")+(a==null?"":" ✓"),()->BuilderTools.mark(p,true),
-                tr("Arrivée B","End B")+(b==null?"":" ✓"),()->BuilderTools.mark(p,false));
-        if (advanced) p.live(()->capacity(a,b));
-        p.primary(tr("Tracer le bus","Plan bus"),()->BuilderTools.planBus(p,0,false));
-        if (a!=null && b!=null)
-            p.text(tr("Vérifie le tracé avant de construire.","Check the preview before building."));
-        p.heading(tr("Nombre de bits · ","Bit count · ")+width);
-        p.pair("−",()->{if(width>1){width(width-1);BuilderTools.refresh(p);}},
-                "+",()->{if(width<LIMIT){width(width+1);BuilderTools.refresh(p);}});
+        if (draft!=null) { palette(p);return; }
+        if (colorsPage) { colorPage(p);return; }
         if (!advanced) {
+            p.pair(tr("A · Départ","A · Start")+(a==null?"":" ✓"),()->BuilderTools.mark(p,true),
+                    tr("B · Arrivée","B · End")+(b==null?"":" ✓"),()->BuilderTools.mark(p,false));
+            if (outlets.isEmpty()) p.toggle(text("extra"),branch!=null,()->{
+                if (branch!=null) clearCopy();
+                else {
+                    var error=chooseC(a,b,false);
+                    if (!error.isEmpty()) {p.message(error);return;}
+                }
+                BuilderTools.refresh(p);
+            });
             var sizes=new ArrayList<Panel.Choice>();
+            sizes.add(new Panel.Choice("−",ItemStack.EMPTY,false,()->{width(Math.max(1,width-1));BuilderTools.refresh(p);}));
+            sizes.add(new Panel.Choice(width+(width==1?" bit":" bits"),ItemStack.EMPTY,true,()->{advanced=true;p.top();}));
+            sizes.add(new Panel.Choice("+",ItemStack.EMPTY,false,()->{width(Math.min(LIMIT,width+1));BuilderTools.refresh(p);}));
+            p.choices(sizes,3,false);
+            sizes.clear();
             for (int n:new int[]{1,4,8,16,32})
                 sizes.add(new Panel.Choice(""+n,ItemStack.EMPTY,width==n,()->{width(n);BuilderTools.refresh(p);}));
             p.choices(sizes,5,false);
+            Runnable stack=()->{
+                resetPorts();
+                start=end=switch(start) {
+                    case RIGHT -> Layout.UP;
+                    case UP -> Layout.DOWN;
+                    case DOWN -> Layout.WEST;
+                    case WEST -> Layout.EAST;
+                    case EAST -> Layout.NORTH;
+                    case NORTH -> Layout.SOUTH;
+                    default -> Layout.RIGHT;
+                };
+                BuilderTools.refresh(p);
+            };
+            p.pair(tr("Empiler les bits","Stack bits"),stack,start==end?axis(start):"A ≠ B",stack);
+            block(p,base,()->{draft=base;p.top();});
+            if (branch==null) p.toggle(tr("Synchroniser les bits","Sync bits"),sync,()->{
+                sync=!sync;if (!sync && mode==Mode.SYNC) mode=Mode.AUTO;BuilderTools.refresh(p);
+            });
+            else p.button(independent?tr("Synchro · par sortie","Sync · per output"):tr("Synchro · globale","Sync · global"),
+                    ()->{independent=!independent;BuilderTools.refresh(p);});
+            p.heading(tr("Trajet","Path"));
+            p.choices(List.of(
+                    new Panel.Choice("Auto",ItemStack.EMPTY,mode==Mode.AUTO,()->selectMode(p,Mode.AUTO)),
+                    new Panel.Choice(tr("Court","Short"),ItemStack.EMPTY,mode==Mode.SHORT,()->selectMode(p,Mode.SHORT)),
+                    new Panel.Choice(tr("Rapide","Fast"),ItemStack.EMPTY,mode==Mode.FAST,()->selectMode(p,Mode.FAST)),
+                    new Panel.Choice("Compact",ItemStack.EMPTY,mode==Mode.COMPACT,()->selectMode(p,Mode.COMPACT))),4,false);
+            p.text(switch(mode) {
+                case SHORT -> tr("Privilégie la longueur.","Favors shorter paths.");
+                case FAST -> tr("Privilégie le délai du signal.","Favors lower delay.");
+                case COMPACT -> tr("Réduit l’espace occupé.","Saves space.");
+                case AUTO -> tr("Choix automatique du trajet.","Chooses a path automatically.");
+                default -> tr("Mode avancé","Advanced mode");
+            });
+            if (a!=null && b!=null && b.getY()<a.getY() && activeGlass()) p.text(text("glass_warning"));
+            p.button("▸ "+text("advanced"),()->{advanced=true;p.top();});
+            p.primary(text("preview"),()->BuilderTools.planBus(p,0,false));
+            return;
         }
-        p.pair(tr("Empiler les bits","Stack bits"),()->{
-            resetPorts(); start=end=Layout.UP;pitch=2;stairs=true;mode=Mode.AUTO;ascent=descent=Vertical.AUTO;BuilderTools.refresh(p);
-        },branch!=null?tr("Copie · B + C","Copy · B + C"):tr("Sorties · ","Outputs · ")+(1+outlets.size()),()->{
-            if(branch!=null){p.message(tr("Retire C pour répartir les bits.","Clear C to split bits."));return;}
+        p.button("▾ "+text("advanced"),()->{advanced=false;p.top();});
+        p.primary(text("preview"),()->BuilderTools.planBus(p,0,false));
+        p.hint(text("bits"),text("bits_hint"),()->{colorsPage=true;p.top();});
+        p.pair(tr("Départ A","Start A")+(a==null?"":" ✓"),()->BuilderTools.mark(p,true),
+                tr("Arrivée B","End B")+(b==null?"":" ✓"),()->BuilderTools.mark(p,false));
+        p.live(()->capacity(a,b));
+        p.hint(tr("Sorties · ","Outputs · ")+(1+outlets.size()),text("split_hint"),()->{
+            if (branch!=null) {p.message(tr("Retire C pour répartir les bits.","Clear C to split bits."));return;}
             showOutputs=!showOutputs;p.refresh();
         });
         if(showOutputs) {
@@ -455,24 +609,11 @@ final class BusSettings {
             supports=true;
             stairs=true;
             resetBranch();
+            colors=Colors.UNIFORM;
             finish(p,new Finish(Material.WOOL,DyeColor.LIGHT_GRAY));
         });
-        if (advanced) p.button(tr("Analyser","Analyze"),()->BuilderTools.planBus(p,0,true));
-        if (!advanced) {
-            p.heading(tr("Trajet","Path"));
-            p.choices(List.of(
-                    new Panel.Choice("Auto",ItemStack.EMPTY,mode==Mode.AUTO,()->selectMode(p,Mode.AUTO)),
-                    new Panel.Choice(tr("Court","Short"),ItemStack.EMPTY,mode==Mode.SHORT,()->selectMode(p,Mode.SHORT)),
-                    new Panel.Choice(tr("Rapide","Fast"),ItemStack.EMPTY,mode==Mode.FAST,()->selectMode(p,Mode.FAST)),
-                    new Panel.Choice("Compact",ItemStack.EMPTY,mode==Mode.COMPACT,()->selectMode(p,Mode.COMPACT))),2,false);
-            p.text(switch(mode) {
-                case SHORT -> tr("Le bus suit le chemin le plus court possible.","Uses the shortest available path.");
-                case FAST -> tr("Le signal arrive le plus vite possible.","Minimizes signal delay.");
-                case COMPACT -> tr("Le bus prend le moins de place possible.","Keeps the bus as compact as possible.");
-                case AUTO -> tr("Le jeu choisit le trajet.","Chooses a path automatically.");
-                default -> tr("Trajet défini dans les réglages avancés.","Path set in advanced settings.");
-            });
-        } else p.button(tr("Mode · ","Mode · ")+switch(mode) {
+        p.button(tr("Analyser","Analyze"),()->BuilderTools.planBus(p,0,true));
+        p.button(tr("Mode · ","Mode · ")+switch(mode) {
             case AUTO -> "Auto";
             case FIXED -> tr("Côté imposé","Fixed side");
             case FAST -> tr("Rapide","Fast");
@@ -485,20 +626,21 @@ final class BusSettings {
             case SYNC -> "Sync";
         },()->{mode=next(mode);if(mode==Mode.SYNC)sync=true;BuilderTools.refresh(p);});
         if (advanced && stairs) {
-            p.button(tr("Montée · ","Ascent · ")+structure(ascent,true),()->{ascent=next(ascent);BuilderTools.refresh(p);});
-            p.button(tr("Descente · ","Descent · ")+structure(descent,false),()->{descent=next(descent);BuilderTools.refresh(p);});
+            p.hint(tr("Montée · ","Ascent · ")+structure(ascent,true),tr("Les marches superposées utilisent du verre de même couleur.","Stacked steps use matching stained glass."),()->{ascent=next(ascent);BuilderTools.refresh(p);});
+            p.hint(tr("Descente · ","Descent · ")+structure(descent,false),tr("La spirale descend sur des supports conducteurs.","Spirals need conductive supports."),()->{descent=next(descent);BuilderTools.refresh(p);});
         }
         p.pair(tr("Réinitialiser","Reset"),()->{
             auto();
             BuilderTools.refresh(p);
-        },advanced?tr("Vue simple","Simple view"):tr("Réglages avancés","Advanced settings"),()->{advanced=!advanced;p.top();});
-        if (outlets.isEmpty() && !showOutputs) copySettings(p);
+        },tr("Vue simple","Simple view"),()->{advanced=false;p.top();});
+        if (outlets.isEmpty() && !showOutputs) copySettings(p,a,b);
         boolean auto=pitch==2 && start==Layout.RIGHT && end==Layout.RIGHT && mode==Mode.AUTO && branch==null && replace==null && outlets.isEmpty();
         if (advanced || via!=null) p.text(via!=null?tr("Passage · ","Waypoint · ")+via.toShortString():auto?tr("Sens et espacement automatiques.","Automatic direction and spacing."):
                 "A · "+axis(start)+"   B · "+axis(end)+tr(" · écart "," · spacing ")+pitch);
         if (auto && a!=null && b!=null && via==null) p.button(tr("Détecter la largeur","Detect width"),()->suggestWidth(p,a,b));
         var style=overrides.getOrDefault(bit,base);
         p.heading(tr("Sens des bits","Bit direction"));
+        p.text(text("axis_hint"));
         p.pair("A · "+axis(start),()->{start=next(start);BuilderTools.refresh(p);},
                 "B · "+axis(end),()->{end=next(end);BuilderTools.refresh(p);});
         if (advanced) {
@@ -537,7 +679,7 @@ final class BusSettings {
             });
             if (branch==null) p.toggle(tr("Synchroniser les bits","Sync bits"),sync,()->{sync=!sync;if (!sync && mode==Mode.SYNC) mode=Mode.AUTO;BuilderTools.refresh(p);});
         }
-        palette(p,style);
+        p.toggle(text("hints"),hints,()->{hints=!hints;save(p);p.refresh();});
         p.button(tr("Copier le bloc visé","Pick targeted block"),()->{
             var client=Minecraft.getInstance();
             var pos=BuilderTools.target();
@@ -547,6 +689,7 @@ final class BusSettings {
                 for (var color:DyeColor.values()) {
                     Material material=state.is(Blocks.WOOL.pick(color))?Material.WOOL:
                             state.is(Blocks.CONCRETE.pick(color))?Material.CONCRETE:
+                            state.is(Blocks.DYED_TERRACOTTA.pick(color))?Material.TERRACOTTA:
                             state.is(Blocks.STAINED_GLASS.pick(color))?Material.GLASS:null;
                     if (material!=null) { finish(p,new Finish(material,color));return; }
                 }
@@ -554,8 +697,7 @@ final class BusSettings {
             p.message(tr("Vise de la laine, du béton ou du verre coloré.","Aim at wool, concrete or stained glass."));
         });
         if (replace!=null) p.text(tr("Remplacement ciblé · ","Replace only · ")+replace.material()+" "+BuilderTools.dyeName(replace.color()));
-        if (!advanced) return;
-        p.field(tr("Fils du bus (1–32 bits)","Bus lines (1–32 bits)"),""+width,3,s->{width(number(s));BuilderTools.clear();});
+        p.field(tr("Fils du bus (1–32 bits)","Bus lines (1–32 bits)"),""+width,3,s->{width(Math.clamp(number(s),1,LIMIT));BuilderTools.clear();});
         p.pair(tr("Pas · ","Pitch · ")+pitch,()->{pitch=pitch%16+1;if(pitch<2)pitch=2;BuilderTools.refresh(p);},
                 tr("Colonnes · ","Columns · ")+columns,()->{columns=columns%Math.max(1,width)+1;BuilderTools.refresh(p);});
         p.pair(tr("Détecter A","Detect A"),()->infer(p,a,true,true),tr("Détecter B","Detect B"),()->infer(p,b,false,true));

@@ -12,6 +12,29 @@ import org.junit.jupiter.api.io.TempDir;
 import static org.junit.jupiter.api.Assertions.*;
 
 final class BusJournalTest {
+    @Test void coloredSupportsSurviveReload() throws IOException {
+        for (var material:Material.values()) for (var color:DyeColor.values()) {
+            var finish=new Finish(material,Objects.requireNonNull(color));
+            var cfg=new Config(32,32,Layout.WEST,Layout.WEST,2,2,Mode.AUTO,true,true,true,
+                    new Finish(Material.WOOL,DyeColor.BLUE),Map.<Integer,Finish>of(31,finish),null,null,false);
+            var stored=BusJournal.decode(BusJournal.encode(cfg),Config.class);
+            assertTrue(stored.valid());
+            assertEquals(finish,stored.finish(31));
+            assertEquals(cfg.base(),stored.finish(0));
+        }
+    }
+
+    @Test void rejectsInvalidOverrides() {
+        var base=new Finish(Material.WOOL,DyeColor.BLUE);
+        for (int bit:new int[]{-1,32}) {
+            var cfg=new Config(8,32,Layout.RIGHT,Layout.RIGHT,2,2,Mode.AUTO,true,true,true,
+                    base,Map.of(bit,base),null,null,false);
+            assertFalse(cfg.valid());
+        }
+        assertFalse(new Config(8,32,Layout.RIGHT,Layout.RIGHT,2,2,Mode.AUTO,true,true,true,
+                new Finish(null,DyeColor.BLUE),Map.of(),null,null,false).valid());
+    }
+
     @Test void roundTrip(@TempDir Path directory) throws IOException {
         var a=new BlockPos(-150,180,0);
         var cfg=new Config(32,32,Layout.UP,Layout.UP,2,2,Mode.AUTO,true,true,true,

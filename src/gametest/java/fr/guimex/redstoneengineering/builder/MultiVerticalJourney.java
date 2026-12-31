@@ -178,7 +178,7 @@ public final class MultiVerticalJourney implements FabricClientGameTest {
         game.waitForScreen(Panel.class);
         click(game,"Routage et bus");
         click(game,"Bus");
-        click(game,"Réglages avancés");
+        click(game,"Paramètres avancés");
         for (String label:List.of("Automatique","Escalier","Escalier compact")) {
             click(game,"Montée · "+label);
             click(game,"Descente · "+label);

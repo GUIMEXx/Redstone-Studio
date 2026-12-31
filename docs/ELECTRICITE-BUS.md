@@ -1,6 +1,6 @@
 # Puissance et synchronisation des bus
 
-Dans **F7 → Bâtir → Routage et bus → Bus → Réglages avancés**, cliquer sur **Sortie min.** pour parcourir Auto, puis les valeurs de 2 à 15. Après 15, le bouton revient à Auto. Le changement invalide l’aperçu.
+Dans **F7 → Bâtir → Routage et bus → Bus → Paramètres avancés**, cliquer sur **Sortie min.** pour parcourir Auto, puis les valeurs de 2 à 15. Après 15, le bouton revient à Auto. Le changement invalide l’aperçu.
 
 **Auto** garde une sortie active d’au moins 1 sur chaque trajet. Le minimum demandé concerne la dernière poudre à chaque sortie. Une ligne très courte peut ne pas avoir de place pour un répéteur. Ajouter une section droite à plat avant l’arrivée ou diminuer le minimum si le calcul le signale.
 
@@ -10,7 +10,7 @@ La puissance prévue est donnée pour une entrée active. Pour plusieurs lignes,
 
 Chaque liaison de poudre à poudre perd un niveau, même sur une marche. Le premier fil après un répéteur alimenté reçoit 15. Une dérivation ne divise pas la puissance entre les sorties. Le calcul suit chacun des trajets depuis sa source. Un répéteur supplémentaire peut relever la puissance avant l’arrivée si une position droite et horizontale est disponible. Les extrémités restent libres. Aucun bloc spécial n’est nécessaire.
 
-**Aligner les délais** cible la durée du trajet le plus lent après régénération. Le calcul augmente les réglages des répéteurs jusqu’à quatre crans puis ajoute les relais nécessaires sur les sections admissibles. Le serveur vérifie de nouveau le délai total et la puissance finale avant de proposer le plan. Un RT correspond à deux ticks de jeu. La durée réelle en secondes dépend du serveur. L’alignement suppose des entrées simultanées et ne garantit pas la conservation des impulsions brèves.
+**Synchroniser les bits** cible la durée du trajet le plus lent après régénération. Le calcul augmente les réglages des répéteurs jusqu’à quatre crans puis ajoute les relais nécessaires sur les sections admissibles. Le serveur vérifie de nouveau le délai total et la puissance finale avant de proposer le plan. Un RT correspond à deux ticks de jeu. La durée réelle en secondes dépend du serveur. L’alignement suppose des entrées simultanées et ne garantit pas la conservation des impulsions brèves.
 
 ## Contacts
 
