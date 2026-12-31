@@ -34,7 +34,20 @@ public final class BusPlanner {
     public record Config(int width,int limit,Layout start,Layout end,int pitch,int columns,
                          Mode mode,boolean sync,boolean stairs,boolean supports,Finish base,
                          Map<Integer,Finish> overrides,BlockPos branch,Finish replace,boolean audit,
-                         List<BlockPos> outlets,boolean alternating,List<Integer> sizes,int minOutput) {
+                         List<BlockPos> outlets,boolean alternating,List<Integer> sizes,int minOutput,BusCopy copy) {
+        public Config(int width,int limit,Layout start,Layout end,int pitch,int columns,
+                      Mode mode,boolean sync,boolean stairs,boolean supports,Finish base,
+                      Map<Integer,Finish> overrides,BlockPos branch,Finish replace,boolean audit,
+                      List<BlockPos> outlets,boolean alternating,List<Integer> sizes,int minOutput) {
+            this(width,limit,start,end,pitch,columns,mode,sync,stairs,supports,base,overrides,branch,replace,audit,
+                    outlets,alternating,sizes,minOutput,BusCopy.ALL);
+        }
+        public Config withCopy(BlockPos c,BusCopy selection) {
+            return new Config(width,limit,start,end,pitch,columns,mode,sync,stairs,supports,base,overrides,c,
+                    replace,audit,outlets,alternating,sizes,minOutput,selection);
+        }
+        boolean copies(int bit) { return branch!=null && copy.slot(bit)>=0; }
+        BlockPos copyPort(int bit,Direction right) { return port(branch,end,copy.slot(bit),this,right); }
         public Config(int width,int limit,Layout start,Layout end,int pitch,int columns,
                       Mode mode,boolean sync,boolean stairs,boolean supports,Finish base,
                       Map<Integer,Finish> overrides,BlockPos branch,Finish replace,boolean audit,
@@ -44,7 +57,7 @@ public final class BusPlanner {
         }
         public Config withMinOutput(int minimum) {
             return new Config(width,limit,start,end,pitch,columns,mode,sync,stairs,supports,base,overrides,branch,
-                    replace,audit,outlets,alternating,sizes,minimum);
+                    replace,audit,outlets,alternating,sizes,minimum,copy);
         }
         public Config(int width,int limit,Layout start,Layout end,int pitch,int columns,
                       Mode mode,boolean sync,boolean stairs,boolean supports,Finish base,
@@ -100,7 +113,8 @@ public final class BusPlanner {
         }
         public Finish finish(int bit) { return overrides.getOrDefault(bit,base); }
         public boolean valid() {
-            return minOutput>=1 && minOutput<=15 && validSizes() && outlets.size()<width && (!split() || branch==null && !audit) && width>=1 && width<=limit && width<=MAX_BITS && limit<=256 && pitch>=2 && pitch<=16 && columns>=1
+            return copy!=null && copy.valid(width) && (branch==null?copy.equals(BusCopy.ALL):!audit)
+                    && minOutput>=1 && minOutput<=15 && validSizes() && outlets.size()<width && (!split() || branch==null && !audit) && width>=1 && width<=limit && width<=MAX_BITS && limit<=256 && pitch>=2 && pitch<=16 && columns>=1
                     && columns<=256 && start!=null && end!=null && base!=null && mode!=null;
         }
     }
@@ -121,7 +135,10 @@ public final class BusPlanner {
         }
         default boolean previewCoupling() { return false; }
     }
-    record Line(int bit,List<BlockPos> path,Map<Integer,Integer> delays) {
+    record Line(int bit,List<BlockPos> path,Map<Integer,Integer> delays,int fork,boolean copy) {
+        Line(int bit,List<BlockPos> path,Map<Integer,Integer> delays) {
+            this(bit,path,delays,-1,false);
+        }
         boolean needsGlass(int i) {
             return i>=2 && path.get(i).equals(path.get(i-2).above(2));
         }
@@ -146,7 +163,7 @@ public final class BusPlanner {
         boolean ensureOutput(int input,int minimum,Space space) {
             if (outputPower(input)>=minimum) return true;
             // Une dernière régénération suffit si le préfixe est alimenté.
-            int earliest=Math.max(1,path.size()-1-(16-minimum));
+            int earliest=Math.max(Math.max(1,fork+1),path.size()-1-(16-minimum));
             for (int i=path.size()-2;i>=earliest;i--) {
                 if (delays.containsKey(i)) break;
                 if (straight(i) && space.relayAllowed(path.get(i))) {
@@ -162,11 +179,12 @@ public final class BusPlanner {
             // Utiliser les crans libres avant d’ajouter une diode sur le trajet.
             for (var entry:delays.entrySet()) {
                 if (remaining==0) break;
+                if (entry.getKey()<=fork) continue;
                 int extra=Math.min(remaining,4-entry.getValue());
                 entry.setValue(entry.getValue()+extra);
                 remaining-=extra;
             }
-            for(int i=1;i<path.size()-1 && remaining>0;i++) {
+            for(int i=Math.max(1,fork+1);i<path.size()-1 && remaining>0;i++) {
                 if (delays.containsKey(i) || !straight(i) || !space.relayAllowed(path.get(i))) continue;
                 int extra=Math.min(remaining,4);
                 delays.put(i,extra);
@@ -516,42 +534,56 @@ public final class BusPlanner {
         for (int bit=0;bit<config.width;bit++) {
             if (!reserve(port(a,config.start,bit,config,right),bit)
                     || !reserve(config.output(b,bit,right),bit)
-                    || config.branch!=null && !reserve(port(config.branch,config.end,bit,config,right),bit))
+                    || config.copies(bit) && !reserve(config.copyPort(bit,right),bit))
                 return fail(bit,"ports");
         }
         var lines=new ArrayList<Line>();
         for(int index=0;index<config.width;index++) {
             int bit=priorityBit<0?index:index==0?priorityBit:index<=priorityBit?index-1:index;
             var from=port(a,config.start,bit,config,right);
-            for (int k=0;k<(config.branch==null?1:2);k++) {
-                var to=k==0?config.output(b,bit,right):port(config.branch,config.end,bit,config,right);
-                BlockPos middle=via==null || k!=0 ? null : port(via,config.start,bit,config,right);
-                List<BlockPos> path;
-                if (parallel) {
-                    path=new ArrayList<>();
-                    path.add(from);
-                    if (middle!=null && !bend(path,middle,bit,right,offset)) return fail(bit,"path");
-                    if (to.getY()>from.getY()) {
-                        if (!risingBend(path,to,bit,right,exitOffset)) return fail(bit,"path");
-                    } else if (!bend(path,to,bit,right,exitOffset)) return fail(bit,"path");
-                    for (var p:path) if (blocked(p,bit,null) || space.cost(p,bit)<0) return fail(bit,"path");
-                } else if (middle==null || Objects.equals(middle,from) || Objects.equals(middle,to)) {
-                    path=k==0 && bit>0 && !config.split() ? adapter(a,b,bit,right) : List.of();
-                    if (path.isEmpty()) path=search(from,to,bit,k==1);
-                }
-                else {
-                    path=search(from,middle,bit,false);
-                    if (!path.isEmpty()) {
-                        var tail=search(middle,to,bit,false);
-                        if (tail.isEmpty()) path=List.of();
-                        else path.addAll(tail.subList(1,tail.size()));
-                    }
-                }
-                if (path.size()<2) return fail(bit,budget<=0?"budget":"path");
-                var line=new Line(bit,path,new TreeMap<>());
-                if (!claim(line,k==1)) return fail(bit,"contact");
-                lines.add(line);
+            var to=config.output(b,bit,right);
+            BlockPos middle=via==null ? null : port(via,config.start,bit,config,right);
+            List<BlockPos> path;
+            if (parallel) {
+                path=new ArrayList<>();
+                path.add(from);
+                if (middle!=null && !bend(path,middle,bit,right,offset)) return fail(bit,"path");
+                if (to.getY()>from.getY()) {
+                    if (!risingBend(path,to,bit,right,exitOffset)) return fail(bit,"path");
+                } else if (!bend(path,to,bit,right,exitOffset)) return fail(bit,"path");
+                for (var p:path) if (blocked(p,bit,null) || space.cost(p,bit)<0) return fail(bit,"path");
+            } else if (middle==null || Objects.equals(middle,from) || Objects.equals(middle,to)) {
+                path=bit>0 && !config.split() ? adapter(a,b,bit,right) : List.of();
+                if (path.isEmpty()) path=search(from,to,bit,false);
             }
+            else {
+                path=search(from,middle,bit,false);
+                if (!path.isEmpty()) {
+                    var tail=search(middle,to,bit,false);
+                    if (tail.isEmpty()) path=List.of();
+                    else path.addAll(tail.subList(1,tail.size()));
+                }
+            }
+            if (path.size()<2) return fail(bit,budget<=0?"budget":"path");
+            var line=new Line(bit,path,new TreeMap<>());
+            if (!claim(line,false)) return fail(bit,"contact");
+            if (!config.copies(bit)) {
+                lines.add(line);
+                continue;
+            }
+            var destination=config.copyPort(bit,right);
+            int fork=via==null?junction(line,destination):0;
+            var tail=branchPath(line.path.get(fork),destination,bit);
+            if (tail.isEmpty() && fork>0 && budget>0) {
+                fork=0;
+                tail=branchPath(from,destination,bit);
+            }
+            if (tail.size()<3) return fail(bit,budget<=0?"budget":tail.isEmpty()?"path":"isolation");
+            if (!claim(new Line(bit,tail,new TreeMap<>()),true)) return fail(bit,"contact");
+            var joined=new ArrayList<>(line.path.subList(0,fork));
+            joined.addAll(tail);
+            lines.add(new Line(bit,path,line.delays,fork,false));
+            lines.add(new Line(bit,joined,new TreeMap<>(),fork,true));
         }
         if (priorityBit>=0) lines.sort(Comparator.comparingInt(line->line.bit()));
         return finish(lines,false);
@@ -650,22 +682,40 @@ public final class BusPlanner {
     }
 
     Plan finish(List<Line> lines,boolean woven) {
+        // C suit immédiatement B et reçoit la même entrée, même si le T est en A.
+        int input=0;
         for (var line:lines) {
             var path=line.path;
             int bit=line.bit;
             if ((cells+=path.size())>MAX_CELLS) return fail(bit,"budget");
-            int input=space.inputPower(line);
+            if (!line.copy) input=space.inputPower(line);
             if (input<1) return fail(bit,"input");
             int start=0, reach=input;
-            if (!line.delays.isEmpty()) {
+            if (line.fork>=0) {
+                // Même géométrie et mêmes crans sur les deux vues du tronc.
+                int fork=line.fork;
+                while (fork-start>=reach) {
+                    int relay=relayBefore(line,start,Math.min(fork-1,start+reach));
+                    if (relay<=start) return fail(bit,"relay");
+                    line.delays.put(relay,1);
+                    start=relay+1;
+                    reach=15;
+                }
+                int remaining=reach-(fork-start);
+                // Un relais orienté sur chaque bras bloque le retour depuis B ou C.
+                int isolation=relayBefore(line,fork,Math.min(fork+remaining,path.size()-2));
+                if (isolation<=fork) return fail(bit,"isolation");
+                line.delays.put(isolation,1);
+                start=isolation+1;
+                reach=15;
+            } else if (!line.delays.isEmpty()) {
                 int preset=line.delays.keySet().iterator().next();
                 if (preset>reach) return fail(bit,"relay");
                 start=preset+1;
                 reach=15;
             }
             while (path.size()-start>reach) {
-                int i=Math.min(start+reach,path.size()-2);
-                while (i>start && (!line.straight(i) || !space.relayAllowed(path.get(i)))) i--;
+                int i=relayBefore(line,start,Math.min(start+reach,path.size()-2));
                 if (i<=start) return fail(bit,"relay");
                 line.delays.put(i,1);
                 start=i+1;
@@ -673,13 +723,32 @@ public final class BusPlanner {
             }
             if (!line.ensureOutput(input,config.minOutput,space)) return fail(bit,"power");
         }
-        boolean sync=config.sync || config.mode==Mode.SYNC;
-        int target=sync?lines.stream().mapToInt(line->line.ticks()).max().orElse(0):0;
+        boolean sync=config.branch!=null || config.sync || config.mode==Mode.SYNC;
+        int b=0,c=0;
         for (var line:lines) {
+            if (line.copy) c=Math.max(c,line.ticks());
+            else b=Math.max(b,line.ticks());
+        }
+        for (var line:lines) {
+            int target=config.copy.independent()?(line.copy?c:b):Math.max(b,c);
             if (sync && (!line.balance(target,space) || line.ticks()!=target)) return fail(line.bit,"sync");
-            if (line.outputPower(space.inputPower(line))<config.minOutput) return fail(line.bit,"power");
+            if (!line.copy) input=space.inputPower(line);
+            if (line.outputPower(input)<config.minOutput) return fail(line.bit,"power");
+        }
+        // La prévisualisation ne place le tronc qu'une fois.
+        for(int i=1;i<lines.size();i++) {
+            var arm=lines.get(i);
+            if (!arm.copy) continue;
+            var trunk=lines.get(i-1);
+            for (int j=0;j<=arm.fork;j++)
+                if (!Objects.equals(trunk.delays.get(j),arm.delays.get(j))) return fail(arm.bit,"sync");
         }
         return new Plan(List.copyOf(lines),-1,woven?"interleaved":"");
+    }
+
+    private int relayBefore(Line line,int start,int i) {
+        while (i>start && (!line.straight(i) || !space.relayAllowed(line.path.get(i)))) i--;
+        return i;
     }
 
     private Plan fail(int bit,String reason) { return new Plan(List.of(),bit,reason); }
@@ -725,6 +794,44 @@ public final class BusPlanner {
         path.addAll(climb.subList(1,climb.size()));
         for (int i=1;i<=extra;i++) path.add(top.relative(forward.getOpposite(),i));
         return true;
+    }
+
+    // Sur une ligne droite, une dérivation perpendiculaire économise le préfixe A → jonction.
+    private int junction(Line main,BlockPos end) {
+        var path=main.path;
+        var a=path.getFirst();
+        var b=path.getLast();
+        if (a.getY()!=b.getY() || (a.getX()!=b.getX() && a.getZ()!=b.getZ())
+                || a.distManhattan(Objects.requireNonNull(b))+1!=path.size()) return 0;
+        for (int i=1;i<path.size()-2;i++) {
+            var p=path.get(i);
+            if ((a.getX()!=b.getX()?p.getX()==end.getX():p.getZ()==end.getZ())
+                    && Math.abs(p.getX()-end.getX())+Math.abs(p.getZ()-end.getZ())>=2) return i;
+        }
+        return 0;
+    }
+
+    private List<BlockPos> branchPath(BlockPos start,BlockPos end,int bit) {
+        int dx=end.getX()-start.getX(),dz=end.getZ()-start.getZ();
+        int run=Math.abs(dx)+Math.abs(dz),rise=end.getY()-start.getY();
+        int height=Math.abs(rise);
+        if ((dx==0 || dz==0) && run>=2 && run<MAX_CELLS && (height==0 || config.stairs && !flat)) {
+            var forward=right(start,end).getCounterClockWise();
+            // Espacer le début des volées sur une extraction verticale compactée.
+            int lead=height==0?0:2+2*config.copy.slot(bit);
+            int flats=height==0?0:2*((height-1)/10);
+            if (lead+height+flats<=run) {
+                var path=new ArrayList<BlockPos>();
+                path.add(start);
+                for (int i=1;i<=run;i++) {
+                    int n=Math.max(0,i-lead);
+                    int climbed=Math.min(height,10*(n/12)+Math.min(10,n%12));
+                    path.add(start.relative(forward,i).above(Integer.signum(rise)*climbed));
+                }
+                if (reusable(path,bit,true)) return path;
+            }
+        }
+        return search(start,end,bit,true);
     }
 
     private boolean reserve(BlockPos p,int bit) { return ports.putIfAbsent(p,bit)==null; }

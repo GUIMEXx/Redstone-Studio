@@ -606,6 +606,10 @@ public final class BuilderTools {
         if (config.width()<1 || config.width()>fr.guimex.redstoneengineering.builder.BusPlanner.MAX_BITS) {
             p.message(tr("Choisis de 1 à 32 bits dans Bus.","Choose 1 to 32 bits under Bus."));return;
         }
+        if (config.branch()!=null) {
+            if (audit) {p.message(tr("Analyse une seule sortie à la fois.","Analyze one output at a time."));return;}
+            if (!config.copy().valid(config.width())) {p.message(BusSettings.copyError());return;}
+        }
         if (config.split() && (audit || config.outlets().size()>=config.width())) {
             p.message(audit?tr("Analyse une seule sortie à la fois.","Analyze one output at a time."):
                     tr("Prévois au moins un bit par sortie.","Allow at least one bit per output."));return;

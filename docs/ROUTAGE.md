@@ -35,6 +35,16 @@ Les générateurs spécialisés peuvent encore retourner leur première solution
 
 Les limites restent de 32 bits et 8 192 cellules. Une recherche dispose initialement de 65 000 expansions, avec des tranches de 1 200 et un plafond cumulé de 156 000 dans le calcul fractionné. Un calcul limité ne démontre pas l’impossibilité du trajet. Un candidat complet déjà disponible peut rester utilisable. La pose et les générateurs 3D sont inchangés.
 
+## Copier des bits vers C
+
+Dans **Routage et bus → Bus**, A alimente B en entier. Viser le support de C puis choisir **Sortie C visée** pour dupliquer le bus. Le préréglage vertical à 8 bits est un bon point de départ. Le choisir avant de désigner C, car il réinitialise les sorties.
+
+Dans **Réglages avancés**, laisser le champ vide pour tout copier ou saisir des indices à partir de zéro, par exemple `5`, `1-4` ou `0,3,5,12`. Le moteur classe les indices par ordre croissant et compacte la rangée C selon l’axe et le pas de B. Ainsi `2,5` donne A2 → C0 et A5 → C1. Les doublons sont refusés. **Retirer C** rétablit A vers B et efface la sélection. Le panneau **Sorties** répartit les bits sans les dupliquer et conserve les groupes, l’alternance et les tailles personnalisées.
+
+La synchronisation globale, active par défaut avec C, aligne tous les bits des deux sorties sur le délai maximal. Le mode **par sortie** calcule un maximum pour B et un autre pour C. Cela suppose des entrées simultanées. Les réglages de délai propres à une sortie se font après la bifurcation. Chaque trajet inclut le délai des relais communs une fois et la construction ne les pose qu’une fois.
+
+Sur une liaison A–B droite et horizontale sans passage imposé, le moteur essaie de bifurquer à la projection de C. Sinon il peut repartir de A. Il faut une portion droite et plate pour le relais d’isolation sur chaque bras. Les contacts parasites bloquent la pose. L’algorithme ne cherche pas tous les embranchements possibles. Le plafond de cellules compte les deux chemins logiques, y compris leurs parties communes. En cas de manque de place, écarter C ou empiler les bits.
+
 ## Vérification
 
 - JUnit sous Windows avec Java 25 — `.\gradlew.bat test --tests "*builder.*Bus*Test" --tests "*builder.*Route*Test"`.

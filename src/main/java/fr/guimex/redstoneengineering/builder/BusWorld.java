@@ -63,10 +63,14 @@ final class BusWorld implements BusPlanner.Space {
     }
 
     private boolean connect(BlockPos origin,BlockPos cell,BusPlanner.Layout layout,Direction right,List<BlockPos> row) {
+        return connect(origin,cell,layout,right,row,config.width());
+    }
+
+    private boolean connect(BlockPos origin,BlockPos cell,BusPlanner.Layout layout,Direction right,List<BlockPos> row,int count) {
         if (Objects.equals(origin,cell)) return true;
         var level=player.level();
         var facing=level.getBlockState(Objects.requireNonNull(origin)).getValue(RepeaterBlock.FACING);
-        for (int bit=0;bit<config.width();bit++) {
+        for (int bit=0;bit<count;bit++) {
             var port=endpoint(origin,layout,bit,right,row);
             if (!available(player,port)) return false;
             var state=level.getBlockState(Objects.requireNonNull(port));
@@ -205,6 +209,8 @@ final class BusWorld implements BusPlanner.Space {
             case "input" -> tr("Le signal s’éteint avant A. Renforce l’entrée.","Signal expires before A. Boost the input.");
             case "power" -> tr("Sortie minimale inaccessible. Prévois un palier avant la sortie ou réduis le minimum.",
                     "Minimum output unreachable. Leave a flat section before the output or lower the minimum.");
+            case "isolation" -> tr("Pas de place pour isoler B et C. Prévois une section droite sur chaque branche.",
+                    "Cannot isolate B and C. Leave a straight section on each branch.");
             case "relay" -> tr("Prévois une section droite et plate pour le répéteur.","Leave a straight, flat section for a repeater.");
             case "sync" -> tr("Pas de palier pour synchroniser. Allonge le tracé.","No room to synchronize. Extend the path.");
             case "budget" -> tr("Limite de calcul ou de cases. Réduis la largeur ou découpe le trajet.","Search or cell limit reached. Use fewer bits or split the route.");
@@ -266,6 +272,16 @@ final class BusWorld implements BusPlanner.Space {
     }
 
     Result prepare() {
+        if (config.branch()!=null) {
+            var c=terminal(config.branch(),false);
+            if (c==null) return fail(tr("Charge la sortie C.","Load output C."));
+            if (!Objects.equals(c,config.branch())) {
+                var other=new BusWorld(player,request,config.withCopy(c,config.copy()));
+                var result=other.prepareSide();
+                blocker=other.blockedAt();
+                return result;
+            }
+        }
         if (config.mode()==BusPlanner.Mode.AUTO && config.width()>1 && !config.audit() && !config.split()
                 && config.branch()==null && request.options().via()==null && config.replace()==null
                 && config.start()==config.end() && (config.start()==BusPlanner.Layout.UP || config.start()==BusPlanner.Layout.DOWN)) {
@@ -507,11 +523,17 @@ final class BusWorld implements BusPlanner.Space {
             }
             ends.put(source,bit);
             ends.put(target,bit);
-            if(config.branch()!=null) ends.put(BusPlanner.port(config.branch(),config.end(),bit,config,right),bit);
+            if (config.copies(bit)) {
+                var c=config.copyPort(bit,right);
+                if (!available(player,c)) return fail(tr("Sortie C hors zone · ","Output C outside loaded area · ")+c.toShortString());
+                ends.put(c,bit);
+            }
         }
         if (config.split() && !Objects.equals(b,request.b()))
             return fail(tr("Vise le support avant le répéteur ou le comparateur en B.","Aim at the support before the repeater or comparator at B."));
-        if (!connect(request.a(),a,config.start(),right,starts) || !connect(request.b(),b,config.end(),right,targets))
+        int copies=config.copy().bits().isEmpty()?config.width():config.copy().bits().size();
+        if (!connect(request.a(),a,config.start(),right,starts) || !connect(request.b(),b,config.end(),right,targets)
+                || config.branch()!=null && !connect(request.options().bus().branch(),config.branch(),config.end(),right,List.of(),copies))
             return fail(tr("Vérifie sens, pas et repos des répéteurs ou comparateurs.","Check repeater or comparator direction, spacing and power."));
         var via=request.options().via();
         if (config.mode()==BusPlanner.Mode.MANUAL && via==null)
@@ -544,7 +566,7 @@ final class BusWorld implements BusPlanner.Space {
         }
         if (!plan.valid() && !BusPlanner.Slices.exhausted()
                 && (plan.reason().equals("path") || plan.reason().equals("contact") || plan.reason().equals("budget"))
-                && (!relaxed || !coupling && config.width()>1)) {
+                && (!relaxed || config.branch()==null && !coupling && config.width()>1)) {
             // Recalcul indépendant, uniquement si aucune variante isolée ne passe.
             var fallback=new BusWorld(player,request,config);
             fallback.starts=starts;
@@ -608,8 +630,9 @@ final class BusWorld implements BusPlanner.Space {
         var signals=new LinkedHashMap<BlockPos,Edit>();
         var guard=new HashMap<BlockPos,BlockState>();
         int low=Integer.MAX_VALUE,high=0,repeaters=0,glassSteps=0,min=15,max=0,weakest=15;
+        int input=0;
         for (var line:plan.lines()) {
-            int input=inputPower(line);
+            if (!line.copy()) input=inputPower(line);
             weakest=Math.min(weakest,input);
             int power=line.outputPower(input);
             min=Math.min(min,power);
@@ -680,6 +703,10 @@ final class BusWorld implements BusPlanner.Space {
                 signals.put(p,new Edit(p,level.getBlockState(p),after,level.getBlockState(base),false));
             }
         }
+        if (config.branch()!=null && !contacts.isEmpty()) {
+            var contact=contacts.getFirst();
+            return fail(tr("Dérivation non isolée · contact en ","Unisolated branch · contact at ")+contact.neighbor().toShortString());
+        }
         var edits=new ArrayList<>(bases);
         edits.addAll(signals.values());
         for(var e:edits) {
@@ -703,6 +730,11 @@ final class BusWorld implements BusPlanner.Space {
                 +tr(" · entrée min. "," · min input ")+weakest+tr(" (éteint = hypothèse 15). "," (off assumes 15). ");
         if ("interleaved".equals(plan.reason())) report=tr("Escalier imbriqué · ","Interleaved stairs · ")+report;
         if (request.options().pins().reverse()) report=tr("B inversé · ","B reversed · ")+report;
+        if (config.branch()!=null) {
+            var b=plan.lines().stream().filter(line->!line.copy()).findFirst().orElseThrow();
+            var c=plan.lines().stream().filter(line->line.copy()).findFirst().orElseThrow();
+            report="B "+b.ticks()+" RT · C "+c.ticks()+" RT · "+config.copy().mapping(config.width())+" · "+report;
+        }
         if (config.split()) report=(config.outlets().size()+1)+tr(" sorties · "," outputs · ")+report;
         if (glassSteps>0) report=tr("Montée · verre auto × ","Climb · auto glass × ")+glassSteps+" · "+report;
         return new Result(List.copyOf(edits),report,Collections.unmodifiableMap(guard),List.copyOf(contacts),Set.copyOf(connections));

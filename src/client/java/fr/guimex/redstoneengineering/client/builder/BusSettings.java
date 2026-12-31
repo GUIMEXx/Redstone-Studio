@@ -2,6 +2,7 @@ package fr.guimex.redstoneengineering.client.builder;
 
 import org.jspecify.annotations.NonNull;
 import java.util.Objects;
+import fr.guimex.redstoneengineering.builder.BusCopy;
 import fr.guimex.redstoneengineering.builder.BusPlanner;
 import fr.guimex.redstoneengineering.builder.BusPlanner.*;
 import fr.guimex.redstoneengineering.client.workbench.Panel;
@@ -48,7 +49,7 @@ final class BusSettings {
         minOutput=1;
         sync=stairs=supports=true;
         resetPorts();
-        branch=null;
+        clearCopy();
         replace=null;
         BuilderTools.automaticPath();
     }
@@ -88,16 +89,16 @@ final class BusSettings {
 
     Config snapshot(int bits,boolean audit) {
         return new Config(bits==0?width:bits,LIMIT,start,end,pitch,columns,mode,sync,stairs,supports,
-                base,overrides,branch,replace,audit,bits==1?List.of():outlets,alternating,bits==1?List.of():sizes(),minOutput);
+                base,overrides,branch,replace,audit,bits==1?List.of():outlets,alternating,bits==1?List.of():sizes(),minOutput,branch==null?BusCopy.ALL:BusCopy.parse(copyText,independent));
     }
     void width(int bits) { if (width!=bits) resetPorts(); width=bits; bit=-1; firstBit=0; pickingBit=false; }
-    void resetBranch() { pickingOutputs=false;branch=null;replace=null;outlets.clear();custom=null;showOutputs=alternating=false; }
+    void resetBranch() { pickingOutputs=false;clearCopy();replace=null;outlets.clear();custom=null;showOutputs=alternating=false; }
 
     boolean pickingOutputs;
 
     private String outputError(BlockPos a,BlockPos b) {
         if (a==null || b==null) return tr("Fixe A puis B dans Zone.","Set A and B in Area.");
-        if (branch!=null) return tr("Retire la copie C dans les réglages avancés.","Remove copy C in advanced settings.");
+        if (branch!=null) return tr("Retire la copie C.","Remove copy C.");
         if (outlets.size()+1>=width) return tr("Augmente la largeur du bus.","Increase the bus width.");
         return "";
     }
@@ -316,14 +317,50 @@ final class BusSettings {
                 +(width>n?tr(". Réduis la largeur ou découpe le trajet.",". Use fewer bits or split the route."):"");
     }
 
+    private String copyText="";
+    private boolean independent;
+
+    private void clearCopy() { branch=null;copyText="";independent=false; }
+
+    private void copySettings(Panel p) {
+        p.pair(tr("Sortie C visée","Aim at C"),()->{
+            var pos=aim();
+            if (pos==null) { p.message(tr("Vise un fil ou un support.","Aim at a wire or support."));return; }
+            resetPorts();
+            branch=pos;
+            showOutputs=false;
+            BuilderTools.refresh(p);
+        },tr("Retirer C","Clear C"),()->{clearCopy();BuilderTools.refresh(p);});
+        if (branch==null) return;
+        p.heading(tr("B complet · C en ","Full B · C at ")+branch.toShortString());
+        if (advanced) p.field(tr("Bits de C · vide = tous · ex. 0,3-5","C bits · blank = all · e.g. 0,3-5"),
+                copyText,128,value->{copyText=value;BuilderTools.clear();p.message("");});
+        p.live(()->{
+            var copy=BusCopy.parse(copyText,independent);
+            return copy.valid(width)?copy.mapping(width):copyError();
+        });
+        p.button(independent?tr("Synchro · par sortie","Sync · per output"):tr("Synchro · globale","Sync · global"),
+                ()->{independent=!independent;BuilderTools.refresh(p);});
+    }
+
+    static String copyError() {
+        return tr("Vérifie les bits de C, sans doublons, à partir de 0.","Check C bits, starting at 0, without duplicates.");
+    }
+
     void show(Panel p,BlockPos a,BlockPos b,BlockPos via) {
         p.heading(tr("Bus 3D · A vers B","3D bus · A to B"));
         p.live(()->capacity(a,b));
         p.primary(tr("Tracer le bus","Plan bus"),()->BuilderTools.planBus(p,0,false));
         p.pair(tr("Empiler les bits","Stack bits"),()->{
             resetPorts(); start=end=Layout.UP;pitch=2;stairs=true;mode=Mode.AUTO;BuilderTools.refresh(p);
-        },tr("Sorties · ","Outputs · ")+(1+outlets.size()),()->{showOutputs=!showOutputs;p.refresh();});
-        if(showOutputs) outputs(p,a,b);
+        },branch!=null?tr("Copie · B + C","Copy · B + C"):tr("Sorties · ","Outputs · ")+(1+outlets.size()),()->{
+            if(branch!=null){p.message(tr("Retire C pour répartir les bits.","Clear C to split bits."));return;}
+            showOutputs=!showOutputs;p.refresh();
+        });
+        if(showOutputs) {
+            p.heading(tr("Distribution avancée · sans copie","Advanced split · no copy"));
+            outputs(p,a,b);
+        }
         p.button(tr("Bus vertical · 8 bits gris","Vertical bus · 8 gray bits"),()->{
             resetPorts();
             width(8);
@@ -342,6 +379,7 @@ final class BusSettings {
             auto();
             BuilderTools.refresh(p);
         },advanced?tr("Vue simple","Simple view"):tr("Réglages avancés","Advanced settings"),()->{advanced=!advanced;p.refresh();});
+        if (outlets.isEmpty() && !showOutputs) copySettings(p);
         boolean auto=pitch==2 && start==Layout.RIGHT && end==Layout.RIGHT && mode==Mode.AUTO && branch==null && replace==null && outlets.isEmpty();
         p.text(via!=null?tr("Passage · ","Waypoint · ")+via.toShortString():auto?tr("Le mod choisit le sens et l’écart. Vérifie les raccords.","Direction and spacing are automatic. Check each connection."):
                 "A · "+axis(start)+"   B · "+axis(end)+tr(" · pas "," · pitch ")+pitch);
@@ -374,7 +412,7 @@ final class BusSettings {
                 minOutput=minOutput%15+1;
                 BuilderTools.refresh(p);
             });
-            p.toggle(tr("Aligner les délais","Match delays"),sync,()->{sync=!sync;if (!sync && mode==Mode.SYNC) mode=Mode.AUTO;BuilderTools.refresh(p);});
+            if (branch==null) p.toggle(tr("Aligner les délais","Match delays"),sync,()->{sync=!sync;if (!sync && mode==Mode.SYNC) mode=Mode.AUTO;BuilderTools.refresh(p);});
             p.button(tr("Mode · ","Mode · ")+switch(mode) {
                 case AUTO -> "Auto";
                 case FIXED -> tr("Côté imposé","Fixed side");
@@ -421,11 +459,6 @@ final class BusSettings {
         p.toggle(tr("Créer les supports","Build supports"),supports,()->{supports=!supports;BuilderTools.refresh(p);});
         p.button(replace==null?tr("Remplacer ce matériau…","Replace this material…"):
                 tr("Garder les supports","Keep supports"),()->{replace=replace==null?style:null;BuilderTools.refresh(p);});
-        p.pair(tr("Sortie C visée","Aim at C"),()->{
-                    if(!outlets.isEmpty()){p.message(tr("Retire les sorties supplémentaires.","Remove extra outputs."));return;}
-                    branch=aim();BuilderTools.refresh(p);},
-                tr("Retirer C","Clear C"),()->{branch=null;BuilderTools.refresh(p);});
-        if (branch!=null) p.text("A → B + C · "+branch.toShortString());
     }
 
     private static int number(String value) { return value.matches("[0-9]{1,3}")?Integer.parseInt(value):0; }
