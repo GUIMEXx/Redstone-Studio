@@ -1,14 +1,36 @@
 # Routage et bus
 
-Dans **F7 → Bâtir → Routage et bus**, choisis A et B, la largeur, le sens des bits et le bloc. La Multiclé permet de fixer A au clic gauche et B au clic droit. Utilise Maj + clic droit pour ajouter C ou répète ce geste sur C pour la retirer. **Voir le trajet** prépare un aperçu. **Construire** confirme la pose.
+Dans un monde créatif solo, ouvre **F7 → Bâtir → Routage et bus**. Un fil transporte un signal. Un bus regroupe jusqu’à 32 fils indépendants. **A** reçoit le signal d’entrée, **B** est la sortie principale et **C** peut recevoir une copie de tout ou partie du bus.
 
-Clique sur le bloc pour choisir la laine, le béton, le verre ou la terre cuite, puis une couleur. **Confirmer** mémorise le bloc. Les marches qui le demandent utilisent automatiquement le verre de la même couleur. Pour descendre, privilégie un support conducteur. Dans **Paramètres avancés → Couleurs des bits**, choisis une palette automatique ou personnalise chaque bit. Réduire temporairement la largeur conserve les choix des bits masqués.
+## Tracer une première liaison
 
-Les grands aperçus passent automatiquement en construction progressive. La barre compte les modifications réellement posées. Pour le retirer pendant la pose, mets le chantier en pause et choisis **Annuler et restaurer**, puis confirme le retrait après vérification. Pour garder les blocs déjà posés, choisis **Arrêter et garder les blocs** et confirme.
+1. Prends la **Multiclé** et active les mesures. Vise la première poudre ou son support. Fais un clic gauche pour fixer **A**, puis un clic droit pour fixer **B**. Tu peux aussi utiliser **Fixer A** et **Fixer B** dans le panneau.
+2. Choisis la largeur dans **Bus**. Avec **Empiler les bits**, indique où se trouve le bit suivant par rapport au bit 0. Pour quatre fils descendant de deux blocs en deux blocs depuis Y = 128, choisis −Y et un pas de 2. Les hauteurs des fils sont 128, 126, 124 et 122. Le bus peut ensuite monter vers B.
+3. Choisis le matériau, la couleur et, si nécessaire, **Synchroniser les bits**. Commence en **Auto**.
+4. Demande **Voir le trajet**. Le calcul peut prendre plusieurs ticks sans poser de blocs. **Arrêter le calcul** conserve les repères et réglages. Si la recherche échoue, examine **Copier les détails**, puis utilise **Modifier le trajet**. Un budget épuisé ne prouve pas qu’aucun chemin n’existe.
+5. Contrôle les extrémités, les couleurs, la puissance, les délais et les contacts dans les détails. Utilise **Construire** puis confirme si le panneau te le demande. Pour un premier essai, active les bits un par un et vérifie aussi le récepteur situé après B.
+
+## Configurer les fils
+
+- **Disposition.** Dans **Paramètres avancés**, règle les axes de A et B séparément pour passer d’une rangée à une pile ou inversement. Le pas est la distance entre deux fils successifs, de 2 à 16 blocs. Vérifie le bit 0 de chaque côté avant d’utiliser **Inverser l’ordre en B**.
+- **Matériau.** Choisis laine, béton, verre ou terre cuite, puis une couleur et **Confirmer**. Les marches qui demandent du verre conservent la couleur du bit. Pour descendre, privilégie un support conducteur. Dans **Couleurs des bits**, choisis une palette ou personnalise chaque fil. Réduire temporairement la largeur conserve les choix des bits masqués.
+- **Relief.** La montée et la descente ont chacune un réglage automatique. Tu peux imposer un escalier classique ou compact dans les deux sens, un escalier en verre à la montée ou une spirale à la descente. Si la structure ne tient pas, libère de l’espace ou reviens au choix automatique.
+
+## Raccorder deux circuits
+
+Pars du côté qui fournit le signal. Une poudre éteinte peut être reliée à un répéteur amont. Vérifie le sens du relais et la puissance minimale requise. Une arrivée à B de niveau 1 peut laisser le récepteur suivant éteint. Avec quatre poudres supplémentaires avant ce récepteur, il faut au moins 5 en B.
+
+**Synchroniser les bits** aligne les délais internes sur celui du bit le plus lent. Des entrées décalées dans le temps ou des circuits différents après B peuvent encore décaler les signaux. Pour C, choisis entre synchronisation globale et par sortie.
+
+Inspecte chaque avertissement de voisinage. Une dérivation latérale peut changer la forme de la poudre. Si la liaison est voulue, vérifie les deux branches avant d’utiliser **Accepter les contacts** puis **Construire quand même**. En cas de doute, déplace le passage. Un obstacle apparu après l’aperçu peut bloquer la confirmation ou arrêter la pose.
+
+Voir [Puissance et synchronisation des bus](ELECTRICITE-BUS.md) pour les pertes, les répéteurs, les protections et les limites électriques.
 
 ## Stratégies de routage du bus
 
-Dans **F7 → Bâtir → Routage et bus → Bus → Paramètres avancés**, cliquer sur **Mode** pour passer au choix suivant. Le changement invalide l’aperçu. **Auto** reste le mode initial. **Sync**, **Passage imposé** et **Côté imposé** restent disponibles. Le bouton **Synchroniser les bits** est indépendant des six stratégies.
+La vue simple propose **Auto**, **Court**, **Rapide** et **Compact**. Dans **Paramètres avancés**, **Mode** donne accès aux autres stratégies, ainsi qu’à **Sync**, **Passage imposé** et **Côté imposé**. Le changement de mode invalide l’aperçu.
+
+Pour choisir rapidement, privilégie **Rapide** pour le délai, **Court** pour la longueur et **Compact** pour l’espace occupé. **Économe** réduit le coût des matériaux, **Ordonné** favorise les lignes regroupées avec peu de virages et **Équilibré** combine les critères.
 
 ## Comment les candidats sont comparés
 
@@ -41,11 +63,11 @@ Le classement s’applique aux variantes X/Z et aux coudes comparés pour les po
 
 Les générateurs spécialisés peuvent encore retourner leur première solution valide. Des ports imposés, un axe prioritaire ou une ligne déjà directe peuvent limiter les variantes comparées. La recherche pondérée mémorise un meilleur coût par position, pas toutes les directions d’arrivée et puissances possibles. Elle est bornée et ne garantit aucun optimum global.
 
-Les limites restent de 32 bits et 8 192 cellules. Une recherche dispose initialement de 65 000 expansions, avec des tranches de 1 200 et un plafond cumulé de 156 000 dans le calcul fractionné. Un calcul limité ne démontre pas l’impossibilité du trajet. Un candidat complet déjà disponible peut rester utilisable. La pose et les générateurs 3D sont inchangés.
+Le routeur général accepte jusqu’à 32 bits et 8 192 cellules. Les bus simples admissibles peuvent dépasser ce volume grâce au [calcul par sections](#construire-un-bus-par-sections). La recherche générale démarre avec un budget de 65 000 positions. Le calcul fractionné limite le travail par tranche et plafonne la recherche cumulée à 156 000 positions. Atteindre ce plafond et manquer de place pour un répéteur sont deux causes de refus différentes.
 
 ## Copier des bits vers C
 
-Dans **Routage et bus → Bus**, A alimente B en entier. Viser le support de C puis choisir **Sortie C visée** pour dupliquer le bus. Le préréglage vertical à 8 bits est un bon point de départ. Le choisir avant de désigner C, car il réinitialise les sorties.
+Dans **Routage et bus → Bus**, A alimente B en entier. Pour dupliquer le bus, vise le support de C et utilise **Maj + clic droit** avec la Multiclé. Répète le geste sur C pour la retirer. Le panneau propose aussi **Choisir la sortie C** et **Retirer C**. Le préréglage vertical à 8 bits est un bon point de départ. Le choisir avant de désigner C, car il réinitialise les sorties.
 
 Dans **Paramètres avancés**, laisser le champ vide pour tout copier ou saisir des indices à partir de zéro, par exemple `5`, `1-4` ou `0,3,5,12`. Le moteur classe les indices par ordre croissant et compacte la rangée C selon l’axe et le pas de B. Ainsi `2,5` donne A2 → C0 et A5 → C1. Les doublons sont refusés. **Retirer C** rétablit A vers B et efface la sélection. Le panneau **Sorties** répartit les bits sans les dupliquer et conserve les groupes, l’alternance et les tailles personnalisées.
 
@@ -53,11 +75,19 @@ La synchronisation globale, active par défaut avec C, aligne tous les bits des 
 
 Sur une liaison A–B droite et horizontale sans passage imposé, le moteur essaie de bifurquer à la projection de C. Sinon il peut repartir de A. Il faut une portion droite et plate pour le relais d’isolation sur chaque bras. Les contacts parasites bloquent la pose. L’algorithme ne cherche pas tous les embranchements possibles. Le plafond de cellules compte les deux chemins logiques, y compris leurs parties communes. En cas de manque de place, écarter C ou empiler les bits.
 
+## Suivre ou interrompre la pose
+
+Un grand aperçu confirmé déclenche automatiquement une pose progressive. La barre compte les modifications réellement effectuées. La vitesse limite les écritures par tick. Le temps disponible peut réduire le nombre de blocs posés.
+
+- **Pause** suspend le chantier. **Reprendre** continue la pose. Fermer le panneau ne met pas en pause.
+- **Arrêter et garder les blocs** conserve les blocs déjà posés après confirmation. Utilise ensuite **Annuler** pour revenir sur les dernières opérations de la session.
+- Sur les chantiers qui le proposent, mets la pose en pause et sélectionne **Annuler et restaurer**. Vérifie le retrait proposé avant de confirmer. Une modification extérieure peut empêcher la restauration.
+
 ## Construire un bus par sections
 
 Dans **Routage et bus → Bus → Paramètres avancés**, activer **Construire par étapes**. Le calcul inclut les virages, les escaliers et les dérivations que le planificateur peut isoler. Au-delà des 8 192 cellules du routeur général, le mode par sections est demandé automatiquement pour un bus simple. Les positions de A et B sont incluses. Une distance de 300 blocs correspond donc à 301 positions par bit.
 
-- Activer la création des supports. Pour un pas différent à la sortie, choisir **Pas en B**. Tous les blocs du couloir et son voisinage doivent être libres et chargés. Le mod ne force aucun chargement. Laisser les entrées débranchées jusqu'au contrôle final.
+- Activer la création des supports. Pour un pas différent à la sortie, choisir **Écart en B**. Tous les blocs du couloir et son voisinage doivent être libres et chargés. Le mod ne force aucun chargement. Laisser les entrées débranchées jusqu'au contrôle final.
 - Un passage ou une sortie C peut guider le calcul. Pour des ports personnalisés ou deux pas différents, utiliser un bus simple sans C ni passage. Le remplacement de matériaux et la distribution historique restent dans le routeur général. Avant confirmation, le moteur peut recalculer jusqu’à huit fois autour de blocs rencontrés. Après confirmation, un conflit arrête la pose.
 - Vérifier les coordonnées, le nombre de blocs, la puissance et le délai avant de confirmer. Le chantier continue si le panneau est fermé. Le retrouver dans **Routage et bus**. Ajuster le plafond à 16, 32, 64 ou 128 blocs par tick. La pause suspend aussi le calcul.
 - Arrêter annule la suite de la pose. Fermer le bilan et utiliser **Annuler** pour retirer la dernière section, même incomplète. Répéter pour remonter le trajet. Un conflit peut empêcher une restauration. L'historique des 12 dernières opérations est celui de la session. Pour reprendre après fermeture, mettre en pause au lieu d’arrêter.
@@ -72,11 +102,25 @@ Les chantiers par sections partent exclusivement de blocs d’air. Le journal co
 
 ## Modifier un bus
 
-Couper le signal, fixer A sur le premier fil puis choisir **Bus → Retrouver un bus depuis A**. Pour un bus simple construit en une fois dans l’air, la fiche du monde restitue les réglages. Pour une ligne vanilla droite, le mod cherche l’autre extrémité et les rangées parallèles. En cas de doute, marquer aussi B et indiquer la largeur, l’orientation et le pas. Vérifier les lignes colorées et le nombre de bits avant d’aller plus loin. Une branche inconnue, un circuit actif ou un bloc modifié bloque le retrait. Une reconnaissance ne modifie aucun bloc.
+Couper le signal, fixer A sur le premier fil puis choisir **Bus → Retrouver un bus depuis A**. Pour un bus simple enregistré après construction dans l’air, la fiche du monde restitue les réglages. Pour une ligne vanilla droite, le mod cherche l’autre extrémité et les rangées parallèles. En cas de doute, marquer aussi B et indiquer la largeur, l’orientation et le pas. Vérifier les lignes colorées et le nombre de bits avant d’aller plus loin. Une branche inconnue, un circuit actif ou un bloc modifié bloque le retrait. Une reconnaissance ne modifie aucun bloc.
 
 Avec le bus sélectionné, changer les repères, le passage, les couleurs ou les paramètres de C, puis choisir **Tracer le bus**. Le calcul tient compte des emplacements libérés. Seules les différences sont proposées. **Aperçu du retrait** prépare la suppression entière. Les supports vanilla sont conservés. Confirmer dans **Zone**, ou abandonner. **Annuler** et **Rétablir** utilisent l’historique de la session.
 
-Les fiches sont locales au monde, au joueur et à la dimension. Les circuits avec ports personnalisés, remplacement de matériaux, distribution historique ou pose progressive n’ont pas de fiche d’édition automatique. Le mode vanilla ne déduit pas l’appartenance d’une dérivation, d’un croisement ou d’une ligne courbe à partir de sa seule forme.
+Les fiches sont locales au monde, au joueur et à la dimension. L’enregistrement automatique suppose des positions initialement vides. Les ports personnalisés et la distribution historique l’excluent. Un grand aperçu posé progressivement peut conserver une fiche quand les critères sont remplis. Le journal de reprise d’un chantier et la fiche d’édition du bus ont des usages distincts. Le mode vanilla ne déduit pas l’appartenance d’une dérivation, d’un croisement ou d’une ligne courbe à partir de sa seule forme.
+
+## Clôture de ROUTE-07 et points à améliorer
+
+ROUTE-07 est clôturée avec limitations documentées pour la version 0.9.18. Les essais sur mondes jetables ne couvrent pas tous les circuits.
+
+|Point ouvert|Conséquence et vérification utile|
+|---|---|
+|Impulsions courtes|Un répéteur peut étirer une impulsion. Comparer les fronts montants **et** descendants au récepteur avec les durées réellement utilisées.|
+|Circuits analogiques complexes|Un comparateur alimenté peut rester éteint selon ses entrées latérales. Vérifier sa sortie et les boucles voisines en jeu.|
+|Performances à froid|La première recherche et certaines mises à jour peuvent dépasser la cible de 3 ms. Comparer le premier calcul et les suivants sur le même tracé.|
+|Sources ambiguës|Une estimation à 15 reste conditionnelle. Mesurer A en charge et contrôler le premier récepteur après chaque sortie.|
+|Monde personnel|La montée sur quatre lignes empilées au pas de 2 reste à confirmer manuellement dans son environnement complet. Contrôler aussi les lignes d’origine.|
+
+La prochaine étape prévue est la validation globale du routage, **ROUTE-08**. Les [priorités de bêta](../ROADMAP.md) demandent notamment de tester huit fils orientés vers −Y au pas de 2, sortie par sortie puis ensemble. Les [scénarios de test](testing/SCENARIOS.md) précisent les contrôles de l’interface et de la distribution. Ce sont des points de contrôle pour la suite. La clôture de ROUTE-07 ne vaut pas validation de ROUTE-08.
 
 ## Vérification
 

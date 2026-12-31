@@ -1,5 +1,7 @@
 # Puissance et synchronisation des bus
 
+Pour fixer les repères, régler l’empilement ou gérer une copie vers C, consulte le [guide du routage](ROUTAGE.md).
+
 Dans **F7 → Bâtir → Routage et bus → Bus → Paramètres avancés**, cliquer sur **Sortie min.** pour parcourir Auto, puis les valeurs de 2 à 15. Après 15, le bouton revient à Auto. Le changement invalide l’aperçu.
 
 **Auto** garde une sortie active d’au moins 1 sur chaque trajet. Le minimum demandé concerne la dernière poudre à chaque sortie. Une ligne très courte peut ne pas avoir de place pour un répéteur. Ajouter une section droite à plat avant l’arrivée ou diminuer le minimum si le calcul le signale.
