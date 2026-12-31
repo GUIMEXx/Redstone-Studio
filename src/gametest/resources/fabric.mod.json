@@ -65,6 +65,7 @@
       "fr.guimex.redstoneengineering.client.builder.ConstructionDetailsJourney",
       "fr.guimex.redstoneengineering.builder.MultiVerticalJourney",
       "fr.guimex.redstoneengineering.client.builder.WrenchOutputJourney",
+      "fr.guimex.redstoneengineering.builder.WestJourney",
       "fr.guimex.redstoneengineering.builder.CalculationJourney",
       "fr.guimex.redstoneengineering.builder.VerticalJourney",
       "fr.guimex.redstoneengineering.builder.StructureJourney",

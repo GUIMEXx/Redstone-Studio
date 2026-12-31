@@ -593,18 +593,22 @@ public final class BusPlanner {
         List<BlockPos> upper=List.of();
         Line current;
         int position;
+        int summit,exitAttempt;
         int used;
         BundleWork(BusPlanner trial) { this.trial=trial; }
     }
 
-    private record Joint(int offset,int height,int exit) {}
+    private record Joint(int offset,int height,int exit,Direction axis) {
+        Joint(int offset,int height,int exit) { this(offset,height,exit,null); }
+    }
 
     private Plan bundle(BlockPos a,BlockPos b,Joint joint,boolean stacked,BundleWork work) {
         int offset=joint.offset;
         int dy=b.getY()-a.getY();
         int run=Math.max(Math.abs(a.getX()-b.getX()),Math.abs(a.getZ()-b.getZ()));
-        var side=run==0?towerForward().getClockWise():Objects.requireNonNull(right(a,b));
+        var side=joint.axis!=null?joint.axis:run==0?towerForward().getClockWise():Objects.requireNonNull(right(a,b));
         var forward=side.getCounterClockWise();
+        if (joint.axis!=null) run=(b.getX()-a.getX())*forward.getStepX()+(b.getZ()-a.getZ())*forward.getStepZ();
         int shift=(b.getX()-a.getX())*side.getStepX()+(b.getZ()-a.getZ())*side.getStepZ();
         boolean spread=dy<0 && config.width>1 && !stacked && (config.pitch==2 || shift!=0 || offset>0);
         int span=(config.width-1)*config.pitch;
@@ -612,6 +616,7 @@ public final class BusPlanner {
         if (shift!=0 || spread) distance=Math.max(distance,span+4+(spread?run:0)+Math.max(offset,0));
         boolean rear=offset<-1 && !stacked && dy>0;
         if (rear) distance=Math.min(offset,run-span-4);
+        if (joint.axis!=null) distance=offset;
         if (stacked) distance=run+5+Math.abs(offset);
         var face=rear?forward.getOpposite():dy<0 && distance>run?side:forward;
         var across=face==side?forward:zFirst?side.getOpposite():side;
@@ -664,6 +669,8 @@ public final class BusPlanner {
                     for (int j=1;j<work.upper.size();j++) path.add(landing.offset(Objects.requireNonNull(work.upper.get(j))));
                     walk(path,forward,-joint.exit);
                 } else if (rear) {
+                    work.summit=path.size();
+                    work.exitAttempt=0;
                     if (!bend(path,end,lane,side,0)) return fail(bit,"structure");
                 } else if (spread) {
                     var tail=new ArrayList<BlockPos>();
@@ -683,7 +690,23 @@ public final class BusPlanner {
                 if (slice!=null && (!(space instanceof BusWorld) || slice.calculation!=null)) slice.checkpoint(bit);
                 int i=work.position;
                 var p=line.path.get(i);
-                if (space.cost(p,bit)<0 || !claimCell(line,i)) return fail(bit,"structure");
+                if (space.cost(p,bit)<0 || !claimCell(line,i)) {
+                    // Au-dessus de la tour, seul le raccord plat change. Conserver les
+                    // autres bits et toutes les réservations jusqu'au sommet inclus.
+                    if (joint.axis==null || !rear || i<work.summit || work.exitAttempt>=2)
+                        return fail(bit,"structure");
+                    var path=line.path;
+                    for (int j=work.summit;j<i;j++) {
+                        occupied.remove(path.get(j));
+                        lanes.remove(path.get(j));
+                    }
+                    var end=path.getLast();
+                    path.subList(work.summit,path.size()).clear();
+                    int lane=config.start.name().equals(side.name())?bit:config.width-1-bit;
+                    if (!bend(path,end,lane,side,++work.exitAttempt==1?-2:2)) return fail(bit,"structure");
+                    work.position=work.summit;
+                    continue;
+                }
                 if (i>0) {
                     var prev=line.path.get(i-1);
                     if (p.getY()!=prev.getY()) {
@@ -706,9 +729,11 @@ public final class BusPlanner {
 
     Plan structures(BlockPos a,BlockPos b,Vertical style) {
         boolean stacked=config.width>1 && (config.start==Layout.UP || config.start==Layout.DOWN);
-        if (config.width>1 && (config.start==Layout.MATRIX || !stacked && config.start!=Layout.RIGHT
+        boolean transverse=config.width>1 && !stacked && config.start!=Layout.RIGHT && config.start!=Layout.MATRIX
                 && (a.getX()!=b.getX() || a.getZ()!=b.getZ())
-                && Direction.valueOf(Objects.requireNonNull(config.start.name())).getAxis()!=right(a,b).getAxis()))
+                && towerForward().getAxis()==right(a,b).getAxis();
+        if ((config.width>1 && config.start==Layout.MATRIX) || transverse &&
+                (b.getY()<=a.getY() || style==Vertical.STAIR || style==Vertical.COMPACT))
             return fail(0,"structurePorts");
         if (style==Vertical.STAIR || style==Vertical.COMPACT) return stairs(a,b,style==Vertical.COMPACT);
         var slice=Slices.current();
@@ -719,9 +744,27 @@ public final class BusPlanner {
                 ?new int[]{0,-1,5,span+5,span+12,span+24,-5,-12,-24,-48}
                 :new int[]{0,-1,5,span+5,span+12,span+24};
         var joints=new ArrayList<Joint>();
-        for (int offset:offsets) joints.add(new Joint(offset,0,0));
         int rise=b.getY()-a.getY();
-        if (!stacked && config.width>1 && rise>=36) {
+        if (transverse) {
+            // L'axe de la rangée est explicite. Projeter le déplacement sur sa
+            // normale et comparer les deux côtés, avec le coude en bas ou en haut.
+            var row=towerForward().getClockWise();
+            for (int margin:new int[]{6,10,18,30,50}) {
+                for (var axis:List.of(row,row.getOpposite())) {
+                    var dir=axis.getCounterClockWise();
+                    int run=(b.getX()-a.getX())*dir.getStepX()+(b.getZ()-a.getZ())*dir.getStepZ();
+                    int reach=span+margin;
+                    joints.add(new Joint(Math.max(reach,run+2),0,0,axis));
+                    joints.add(new Joint(Math.min(run-reach,-2),0,0,axis));
+                }
+            }
+            joints.sort(Comparator.comparingInt(j->{
+                var dir=j.axis.getCounterClockWise();
+                int run=(b.getX()-a.getX())*dir.getStepX()+(b.getZ()-a.getZ())*dir.getStepZ();
+                return Math.abs(j.offset)+Math.abs(run-j.offset);
+            }));
+        } else for (int offset:offsets) joints.add(new Joint(offset,0,0));
+        if (!transverse && !stacked && config.width>1 && rise>=36) {
             for (int height:new int[]{rise/2,rise/3,2*rise/3})
                 for (int entry:new int[]{-12,-24}) for (int exit:new int[]{12,24})
                     joints.add(new Joint(entry,height,exit));
