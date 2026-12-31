@@ -6,7 +6,11 @@ Dans **F7 → Bâtir → Routage et bus → Bus → Paramètres avancés**, cliq
 
 ## Lire l’aperçu
 
-La puissance prévue est donnée pour une entrée active. Pour plusieurs lignes, la plage va de la plus faible à la plus forte. Le serveur lit la puissance de la poudre en A si elle est active. Si A reste à poser, il prend en compte la perte depuis la poudre active directement en amont dans l’axe du départ. Pour une entrée éteinte ou inconnue, il suppose 15. Une source réelle plus faible peut changer le résultat. Refaire le calcul avec la source active en cas de doute.
+La puissance prévue est donnée pour une entrée active. Pour plusieurs lignes, la plage va de la plus faible à la plus forte. Le serveur lit la puissance de la poudre en A si elle est active. Si A reste à poser, il prend en compte la perte depuis la poudre active directement en amont dans l’axe du départ. Pour une entrée éteinte, il recherche un répéteur ou une source en amont et déduit les pertes jusqu’à A. Si la source reste inconnue, le détail indique que la valeur 15 est une hypothèse. Refaire le calcul avec la source active en cas de doute.
+
+Le réglage **Sortie min.** constitue un plancher. Sur un raccord à de la poudre existante, le routeur recherche la prochaine diode dans le sens du signal sur les sorties B et C. Avec cinq poudres après B avant un répéteur, il faut au moins 6 en B pour que la cinquième poudre reçoive 1. Avec quinze poudres après B, même une sortie à 15 ne suffit plus. Il faut alors rapprocher le point de raccordement ou intervenir manuellement sur le circuit existant.
+
+L’analyse se limite à 48 positions de poudre et 16 pas par port et par direction. Un embranchement, une source analogique, un secteur déchargé ou la fin de la zone examinée peuvent laisser une incertitude. Les maxima de puissance requise et les minima de puissance disponible affichés pour un bus peuvent concerner des bits différents. La validation les compare ligne par ligne. Le nombre de relais de raccordement décrit les relais de portée aux extrémités du plan proposé. Ils sont déjà compris dans le total.
 
 Chaque liaison de poudre à poudre perd un niveau, même sur une marche. Le premier fil après un répéteur alimenté reçoit 15. Une dérivation ne divise pas la puissance entre les sorties. Le calcul suit chacun des trajets depuis sa source. Un répéteur supplémentaire peut relever la puissance avant l’arrivée si une position droite et horizontale est disponible. Les extrémités restent libres. Aucun bloc spécial n’est nécessaire.
 

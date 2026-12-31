@@ -28,6 +28,48 @@ public final class BuilderGameTest {
     }
 
     @GameTest
+    public void darkDustBetweenRepeaters(GameTestHelper test) {
+        for(int x=-2;x<=2;x++) {
+            var p=A.east(x);
+            test.setBlock(p.below(),Blocks.STONE);
+            test.setBlock(p,Math.abs(x)==2?Objects.requireNonNull(Blocks.REPEATER.defaultBlockState()
+                    .setValue(RepeaterBlock.FACING,Direction.WEST)):Blocks.REDSTONE_WIRE.defaultBlockState());
+        }
+        var port=Objects.requireNonNull(test.absolutePos(A));
+        var input=new PortTrace(test.getLevel(),port,Direction.WEST,true,java.util.Map.of());
+        var output=new PortTrace(test.getLevel(),port,Direction.EAST,false,java.util.Map.of());
+        test.assertTrue(input.input()==14 && !input.active(),"A éteint, une perte depuis le relais");
+        test.assertTrue(output.minimum()==2,"Une perte avant le relais aval");
+        test.setBlock(A.west(),Objects.requireNonNull(Blocks.REPEATER.defaultBlockState()
+                .setValue(RepeaterBlock.FACING,Direction.EAST)));
+        var reversed=new PortTrace(test.getLevel(),port,Direction.WEST,true,java.util.Map.of());
+        test.assertTrue(reversed.input()==0,"Relais à contre-sens");
+        test.succeed();
+    }
+
+    @GameTest
+    public void tapBetweenDiodes(GameTestHelper test) {
+        var port=Objects.requireNonNull(test.absolutePos(A));
+        for (var dir:Direction.Plane.HORIZONTAL) {
+            var flow=Objects.requireNonNull(dir);
+            for (int i=-2;i<=2;i++) {
+                var p=A.relative(flow,i);
+                test.setBlock(p.below(),Blocks.STONE);
+                test.setBlock(p,Math.abs(i)==2?Objects.requireNonNull(Blocks.REPEATER.defaultBlockState()
+                        .<Direction,Direction>setValue(RepeaterBlock.FACING,flow.getOpposite())):Blocks.REDSTONE_WIRE.defaultBlockState());
+            }
+            var side=Objects.requireNonNull(flow.getClockWise());
+            var trace=new PortTrace(test.getLevel(),port,side,true,java.util.Map.of());
+            test.assertTrue(trace.input()==14 && !trace.assumed(),"Side tap "+flow);
+            test.setBlock(A.relative(flow,-2),Blocks.AIR);
+            var unpowered=new PortTrace(test.getLevel(),port,side,true,java.util.Map.of());
+            test.assertTrue(unpowered.input()==0,"Receiver alone "+flow);
+            for(int i=-2;i<=2;i++) test.setBlock(A.relative(flow,i),Blocks.AIR);
+        }
+        test.succeed();
+    }
+
+    @GameTest
     public void dedicatedServerCannotPreviewOrCommit(GameTestHelper test) {
         test.setBlock(A.below(), Blocks.STONE);
         var request = request(test, Tool.DUST);

@@ -20,6 +20,35 @@ final class SplitBusTest {
                 new Finish(Material.WOOL,DyeColor.LIGHT_GRAY),Map.of(),null,null,false,outputs,alternating);
     }
 
+    @Test void stackedSideTapsLeaveRoomForReceivers() {
+        for (var direction:Direction.Plane.HORIZONTAL) for (var layout:List.of(Layout.UP,Layout.DOWN)) {
+            var dir=java.util.Objects.requireNonNull(direction);
+            var b=a.relative(dir,16).above(10);
+            var cfg=new Config(4,32,layout,layout,2,2,Mode.AUTO,true,true,true,
+                    new Finish(Material.WOOL,DyeColor.BLUE),Map.of(),null,null,false);
+            var space=new Space() {
+                public boolean clear(BlockPos p) { return true; }
+                public int cost(BlockPos p,int bit) { return 1; }
+                public boolean relayAllowed(BlockPos p) {
+                    int d=dir.getAxis()==Direction.Axis.X?p.getX():p.getZ();
+                    return d!=0 && Math.abs(d)!=16;
+                }
+                public int inputPower(Line line) { return 5; }
+                public int downstream(Line line) { return 5; }
+            };
+            var plan=new BusPlanner(cfg,space,false).plan(a,b,null);
+            assertTrue(plan.valid(),plan.reason());
+            assertEquals(4,plan.lines().size());
+            for(var line:plan.lines()) {
+                var path=line.path();
+                assertEquals(path.getFirst().relative(dir),path.get(1));
+                assertEquals(path.getLast().relative(dir.getOpposite()),path.get(path.size()-2));
+                assertTrue(line.outputPower(5)>=5);
+                assertEquals(plan.lines().getFirst().ticks(),line.ticks());
+            }
+        }
+    }
+
     @Test void cpuStairRotatesWithItsPorts() {
         for (var dir:Direction.Plane.HORIZONTAL) {
             var side=dir.getClockWise();

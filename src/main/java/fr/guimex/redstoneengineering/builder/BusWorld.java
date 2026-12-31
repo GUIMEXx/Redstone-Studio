@@ -207,7 +207,12 @@ final class BusWorld implements BusPlanner.Space {
         if (config.width()>1 && plan.reason().equals("ports") && !Objects.equals(request.a(),request.b()))
             return tight(plan.failed(),null);
         return "Bit "+plan.failed()+" · "+switch(plan.reason()) {
-            case "input" -> tr("Le signal s’éteint avant A. Renforce l’entrée.","Signal expires before A. Boost the input.");
+            case "input" -> tr("A ne reçoit aucun signal utilisable. Vérifie la portée, le sens et le verrouillage du relais amont.",
+                    "No usable signal at A. Check upstream range, direction and repeater lock.");
+            case "downstream" -> tr("Sortie hors de portée ou relais incompatible. Vérifie le sens et le verrouillage du relais suivant.",
+                    "Output out of range or incompatible. Check the next repeater’s direction and lock.");
+            case "downstreamRelay" -> tr("Le circuit suivant demande plus de puissance. Prévois un palier avant la sortie.",
+                    "The next circuit needs more power. Leave a flat section before the output.");
             case "power" -> tr("Sortie minimale inaccessible. Prévois un palier avant la sortie ou réduis le minimum.",
                     "Minimum output unreachable. Leave a flat section before the output or lower the minimum.");
             case "isolation" -> tr("Pas de place pour isoler B et C. Prévois une section droite sur chaque branche.",
@@ -424,6 +429,7 @@ final class BusWorld implements BusPlanner.Space {
             for (var edit:bases) guard.remove(edit.pos());
             String report=config.width()+" bits · "+signals.size()+tr(" cases · "," cells · ")+relays+
                     tr(" relais · "," repeaters · ")+low+(low==high?"":"–"+high)+tr(" RT · sortie min. "," RT · min output ")+minimum+
+                    tr(" · entrée supposée 15"," · assumed input 15")+
                     (glassSteps>0?tr(" · verre auto × "," · auto glass × ")+glassSteps:"")+" · ";
             return new Result(List.copyOf(bases),report,Collections.unmodifiableMap(guard),List.of(),Set.copyOf(connections),
                     new BuilderServer.RouteStats(bases.size(),relays,low,high,minimum,minimum,glassSteps));
@@ -745,6 +751,17 @@ final class BusWorld implements BusPlanner.Space {
         final Map<BlockPos,BlockState> guard=new HashMap<>();
         int low=Integer.MAX_VALUE,high,repeaters,glassSteps,min=15,max,weakest=15;
         int input,lane,index,checked;
+        int required=1,needed;
+        final Map<BlockPos,Integer> external=new HashMap<>();
+        boolean isolated(PortTrace trace,int bit) {
+            for (var p:trace.dust) {
+                var other=external.putIfAbsent(p,bit);
+                if (other!=null && other!=bit) return false;
+            }
+            return true;
+        }
+        final Set<BlockPos> counted=new HashSet<>();
+        boolean uncertain,assumed,measured,inferred,connected;
         List<Edit> edits;
 
         Result advance(BusPlanner.Plan plan,String variants,BusPlanner.Slices slice) {
@@ -763,9 +780,51 @@ final class BusWorld implements BusPlanner.Space {
             var level=player.level();
             for (;lane<plan.lines().size();lane++,index=0) {
                 var line=plan.lines().get(lane);
-                if (!line.copy()) input=inputPower(line);
+                var load=trace(line,false);
+                if (index==0) {
+                    if (!line.copy()) {
+                        var supply=trace(line,true);
+                        if (!isolated(supply,line.bit()))
+                            return fail(tr("Entrées reliées entre bits · bit ","Inputs connected across bits · bit ")+line.bit());
+                        input=supply.input();
+                        measured|=supply.active();
+                        inferred|=!supply.active() && !supply.assumed();
+                        assumed|=supply.assumed();
+                        uncertain|=supply.uncertain();
+                        connected|=supply.connected;
+                        supply.guard.forEach(guard::putIfAbsent);
+                    }
+                    if (!isolated(load,line.bit()))
+                        return fail(tr("Sorties reliées entre bits · bit ","Outputs connected across bits · bit ")+line.bit());
+                    load.guard.forEach(guard::putIfAbsent);
+                    connected|=load.connected;
+                    uncertain|=load.uncertainLoad();
+                    required=Math.max(required,load.minimum());
+                    int first=line.delays().isEmpty()?line.path().size()-1+Math.max(load.minimum(),config.minOutput())
+                            :Collections.min(line.delays().keySet());
+                    needed=Math.max(needed,first);
+                    // Compter une seule fois les relais de portée aux extrémités,
+                    // même si B et C partagent le premier.
+                    if (!line.delays().isEmpty()) {
+                        int last=Collections.max(line.delays().keySet());
+                        if (input<15 && line.path().size()>input) {
+                            var without=new TreeMap<>(line.delays());
+                            without.remove(first);
+                            var trial=new BusPlanner.Line(line.bit(),line.path(),without);
+                            if (trial.outputPower(input)<config.minOutput()) counted.add(line.path().get(first));
+                        }
+                        if (load.minimum()>config.minOutput()) {
+                            var without=new TreeMap<>(line.delays());
+                            without.remove(last);
+                            int bare=new BusPlanner.Line(line.bit(),line.path(),without).outputPower(input);
+                            if (bare>=config.minOutput() && bare<load.minimum()) counted.add(line.path().get(last));
+                        }
+                    }
+                }
                 weakest=Math.min(weakest,input);
                 int power=line.outputPower(input);
+                if (power<Math.max(config.minOutput(),load.minimum()))
+                    return fail(tr("Puissance insuffisante au raccordement.","Insufficient signal at connection."));
                 min=Math.min(min,power);
                 max=Math.max(max,power);
                 low=Math.min(low,line.ticks());
@@ -795,7 +854,7 @@ final class BusWorld implements BusPlanner.Space {
                     for (var side:Direction.Plane.HORIZONTAL) {
                         var block=p.relative(Objects.requireNonNull(side));
                         var state=level.getBlockState(block);
-                        guard.put(block,state);
+                        guard.putIfAbsent(block,state);
                         if (!state.isRedstoneConductor(level,block)) continue;
                         for (var d:Direction.values()) {
                             var source=block.relative(d);
@@ -862,14 +921,26 @@ final class BusWorld implements BusPlanner.Space {
                 }
             }
             if (edits.isEmpty()) return fail(tr("Liaison déjà en place.","Already connected."));
-            for (var c:contacts) guard.put(c.neighbor(),level.getBlockState(c.neighbor()));
-            for (var end:ends.keySet()) guard.put(end,level.getBlockState(Objects.requireNonNull(end)));
+            for (var c:contacts) guard.putIfAbsent(c.neighbor(),level.getBlockState(c.neighbor()));
+            for (var end:ends.keySet()) guard.putIfAbsent(end,level.getBlockState(Objects.requireNonNull(end)));
             for(var e:edits) guard.remove(e.pos());
             long replaced=edits.stream().filter(e->!e.before().isAir()).count();
             String report=variants+(replaced>0?replaced+tr(" remplacements · "," replacements · "):"")+config.width()+" bits · "+signals.size()+tr(" cases · "," cells · ")+repeaters
                     +tr(" relais · "," repeaters · ")+low+(low==high?"":"–"+high)+" RT"
                     +tr(" estimés · sortie prévue "," estimated · predicted output ")+min+(min==max?"":"–"+max)
-                    +tr(" · entrée min. "," · min input ")+weakest+tr(" (éteint = hypothèse 15). "," (off assumes 15). ");
+                    +tr(" · entrée min. "," · min input ")+weakest+". ";
+            if (connected) {
+                if (measured) report+=tr("Entrée active mesurée. ","Active input measured. ");
+                if (inferred) report+=tr("Entrée éteinte estimée depuis la source. ","Off input estimated from source. ");
+                report+=tr("Entrée requise jusqu’à ","Required input up to ")+needed
+                        +tr(" · sortie min. réglée "," · output setting ")+config.minOutput()
+                        +tr(" · circuit suivant ≥ "," · next circuit ≥ ")+required
+                        +tr(" · relais de raccordement "," · connection repeaters ")+counted.size()+". ";
+            }
+            if (assumed) report+=tr("Entrée inconnue estimée à 15, sans garantie. ",
+                    "Unknown input assumed to be 15, not guaranteed. ");
+            if (uncertain && !assumed) report+=tr("Circuit partiellement identifié, portée non garantie. ",
+                    "Circuit partially identified, range not guaranteed. ");
             if ("interleaved".equals(plan.reason())) report=tr("Escalier imbriqué · ","Interleaved stairs · ")+report;
             if (request.options().pins().reverse()) report=tr("B inversé · ","B reversed · ")+report;
             if (config.branch()!=null) {
@@ -905,22 +976,24 @@ final class BusWorld implements BusPlanner.Space {
         return true;
     }
 
-    @Override public int inputPower(BusPlanner.Line line) {
-        var level=player.level();
-        var pos=Objects.requireNonNull(line.path().getFirst());
-        var state=level.getBlockState(pos);
-        int loss=0;
-        if (!state.is(Blocks.REDSTONE_WIRE)) {
-            // Si A est à créer, la poudre existante en amont perd un niveau à A.
-            var next=line.path().get(1);
-            var upstream=Objects.requireNonNull(Direction.getNearest(pos.subtract(next.atY(pos.getY())),Direction.NORTH));
-            state=level.getBlockState(pos.relative(upstream));
-            loss=1;
-        }
-        int power=state.is(Blocks.REDSTONE_WIRE)?state.getValue(RedstoneWireBlock.POWER):0;
-        return power>0?power-loss:15;
+    private record Port(BlockPos pos,Direction outside,boolean input) {}
+    private final Map<Port,PortTrace> traces=new HashMap<>();
+
+    private PortTrace trace(BusPlanner.Line line,boolean input) {
+        var path=line.path();
+        var p=Objects.requireNonNull(input?path.getFirst():path.getLast());
+        var inside=path.get(input?1:path.size()-2);
+        var outside=Objects.requireNonNull(Direction.getNearest(p.subtract(inside.atY(p.getY())),Direction.NORTH));
+        return traces.computeIfAbsent(new Port(p,outside,input),_->new PortTrace(player.level(),p,outside,input,ends));
     }
 
+    @Override public int inputPower(BusPlanner.Line line) {
+        return trace(line,true).input();
+    }
+
+    @Override public int downstream(BusPlanner.Line line) {
+        return trace(line,false).minimum();
+    }
     @Override public boolean relayAllowed(BlockPos pos) {
         return config.audit() || !player.level().getBlockState(Objects.requireNonNull(pos)).is(Blocks.REDSTONE_WIRE);
     }

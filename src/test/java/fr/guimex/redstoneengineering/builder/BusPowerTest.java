@@ -16,6 +16,42 @@ final class BusPowerTest {
         public int cost(BlockPos p,int bit) { return 1; }
     };
 
+    @Test void existingDustBothSides() {
+        for(int up=0;up<=15;up++) for(int down=0;down<=15;down++) {
+            int power=15-up,required=1+down;
+            var space=new Space() {
+                public boolean clear(BlockPos p) { return true; }
+                public int cost(BlockPos p,int bit) { return 1; }
+                public int inputPower(Line line) { return power; }
+                public int downstream(Line line) { return required; }
+            };
+            var plan=new BusPlanner(config,space,false).plan(a,a.east(8),null);
+            assertEquals(power>0 && required<=15,plan.valid(),up+" / "+down);
+            if (!plan.valid()) {
+                assertEquals(power==0?"input":"downstream",plan.reason());
+                continue;
+            }
+            var line=plan.lines().getFirst();
+            assertTrue(line.outputPower(power)>=required);
+            if (power-8>=required) assertTrue(line.delays().isEmpty());
+            assertTrue(line.delays().keySet().stream().allMatch(i->line.straight(i)));
+        }
+    }
+
+    @Test void independentReceiverOnC() {
+        var cfg=new Config(1,32,Layout.RIGHT,Layout.RIGHT,2,2,Mode.AUTO,true,true,true,
+                config.base(),Map.of(),a.west(9),null,false);
+        var space=new Space() {
+            public boolean clear(BlockPos p) { return true; }
+            public int cost(BlockPos p,int bit) { return 1; }
+            public int downstream(Line line) { return line.copy()?15:1; }
+        };
+        var plan=new BusPlanner(cfg,space,false).plan(a,a.east(20),null);
+        assertTrue(plan.valid(),plan.reason());
+        assertEquals(15,plan.lines().getLast().outputPower(15));
+        assertEquals(plan.lines().getFirst().ticks(),plan.lines().getLast().ticks());
+    }
+
     @Test void thresholdsAndBounds() {
         assertFalse(config.withMinOutput(0).valid());
         assertFalse(config.withMinOutput(16).valid());

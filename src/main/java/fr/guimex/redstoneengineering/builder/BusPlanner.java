@@ -157,6 +157,7 @@ public final class BusPlanner {
         boolean clear(BlockPos pos);
         default int inputPower(BlockPos pos) { return 15; }
         default int inputPower(Line line) { return inputPower(line.path.getFirst()); }
+        default int downstream(Line line) { return 1; }
         default boolean relayAllowed(BlockPos pos) { return true; }
         default boolean glass(BlockPos pos) { return false; }
         default int risks(BlockPos p,int bit) { return 0; }
@@ -1216,6 +1217,18 @@ public final class BusPlanner {
             }
             if ((bit&1)!=0) path.add(p=p.relative(staggered?Objects.requireNonNull(side):side.getOpposite()));
             if (!Objects.equals(p,port(b,config.end,bit,config,side))) return fail(bit,"ports");
+            // Keep the sideways jog off existing port dust. Otherwise the line can
+            // run back along its own load and hide the downstream repeater.
+            if (!staggered && shifted && (!space.relayAllowed(path.getFirst()) || !space.relayAllowed(p))) {
+                int tail=1+spare-spare/2;
+                if (lead<2 || tail<2) return fail(bit,"relay");
+                int inset=Math.min(2,Math.min(lead,tail)-1);
+                var start=path.getFirst();
+                for (int j=1;j<=inset;j++) {
+                    path.set(j,start.relative(forward,j));
+                    path.set(path.size()-1-j,p.relative(forward,-j));
+                }
+            }
             for (var cell:path) if (space.cost(cell,bit)<0) return fail(bit,"path");
             var line=new Line(bit,path,new TreeMap<>());
             if (relay>=0) {
@@ -1281,7 +1294,10 @@ public final class BusPlanner {
                 start=i+1;
                 reach=15;
             }
-            if (!line.ensureOutput(input,minimumOutput,space)) return fail(bit,"power");
+            int load=space.downstream(line);
+            if (load>15) return fail(bit,"downstream");
+            if (!line.ensureOutput(input,Math.max(minimumOutput,load),space))
+                return fail(bit,load>minimumOutput?"downstreamRelay":"power");
             state.input=input;
             if (line.copy) state.c=Math.max(state.c,line.ticks());
             else state.b=Math.max(state.b,line.ticks());
@@ -1294,7 +1310,7 @@ public final class BusPlanner {
             int target=config.copy.independent()?(line.copy?c:b):Math.max(b,c);
             if (sync && (!line.balance(target,space) || line.ticks()!=target)) return fail(line.bit,"sync");
             if (!line.copy) input=space.inputPower(line);
-            if (line.outputPower(input)<config.minOutput) return fail(line.bit,"power");
+            if (line.outputPower(input)<Math.max(minimumOutput,space.downstream(line))) return fail(line.bit,"power");
             state.input=input;
         }
         // La prévisualisation ne place le tronc qu'une fois.
