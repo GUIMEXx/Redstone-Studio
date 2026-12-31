@@ -1,38 +1,22 @@
 Redstone Studio
 Copyright (c) 2026 GUIMEX
-SPDX-License-Identifier: LicenseRef-Redstone-Studio-ARR-1.0
+SPDX-License-Identifier: MIT
+
+See LICENSE for the MIT terms covering the project’s own material.
+Earlier MIT grants remain valid. Third-party rights remain with their
+respective owners. See AI_DISCLOSURE.md in the repository for the role of AI.
+
+La licence MIT des éléments propres au projet figure dans LICENSE.
+Les autorisations MIT antérieures restent valables. Les tiers conservent
+leurs droits. Le dépôt décrit le rôle de l’IA dans AI_DISCLOSURE.md.
+
+Minecraft, Java, Fabric Loader and Fabric API are separate products.
+The guide and wrench reference built-in Minecraft item models.
+The game and its models are not bundled with the mod.
+
+Minecraft, Java, Fabric Loader et Fabric API sont distribués séparément.
+Le guide et la Multiclé font référence aux modèles intégrés de Minecraft.
+Le mod ne contient ni le jeu ni ces modèles.
 
 NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.
 Produit Minecraft non officiel, sans approbation ni affiliation de Mojang ou Microsoft.
-
-See LICENSE for current terms and below for the historical MIT grant.
-Minecraft, Java, Fabric Loader and Fabric API are separate products. Their
-respective owners retain their rights. This package does not include the game.
-The guide item references the game's built-in written book model.
-
-Conditions actuelles dans LICENSE. Licence MIT historique ci-dessous. Les droits sur les produits tiers restent à leurs titulaires.
-Le modèle du livre est référencé dans le jeu. Le jeu est distribué séparément.
-
-The following notice applies only to material previously released under MIT.
-
-MIT License
-
-Copyright (c) 2026 GUIMEX
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.

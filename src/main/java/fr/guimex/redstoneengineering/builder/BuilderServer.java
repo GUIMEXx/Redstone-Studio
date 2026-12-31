@@ -60,7 +60,14 @@ public final class BuilderServer {
         public static final Pins EMPTY=new Pins(Map.of(),Map.of(),false);
         public Pins { a=Map.copyOf(a); b=Map.copyOf(b); }
     }
-    public record Options(int lane, int priority, BlockPos via, Exclusion avoid, BusPlanner.Config bus, Set<BlockPos> blocked, Pins pins) {
+    public record Options(int lane, int priority, BlockPos via, Exclusion avoid, BusPlanner.Config bus, Set<BlockPos> blocked, Pins pins,boolean progressive,long edit) {
+        public Options(int lane,int priority,BlockPos via,Exclusion avoid,BusPlanner.Config bus,Set<BlockPos> blocked,Pins pins,boolean progressive) {
+            this(lane,priority,via,avoid,bus,blocked,pins,progressive,0);
+        }
+        public Options editing(long id) { return new Options(lane,priority,via,avoid,bus,blocked,pins,false,id); }
+        public Options(int lane,int priority,BlockPos via,Exclusion avoid,BusPlanner.Config bus,Set<BlockPos> blocked,Pins pins) {
+            this(lane,priority,via,avoid,bus,blocked,pins,false);
+        }
         public Options { blocked=Set.copyOf(blocked); }
         public Options(int lane,int priority,BlockPos via,Exclusion avoid,BusPlanner.Config bus) {
             this(lane,priority,via,avoid,bus,Set.of(),Pins.EMPTY);
@@ -101,7 +108,11 @@ public final class BuilderServer {
     public record Contact(int bit, BlockPos wire, @NonNull BlockPos neighbor, int otherBit) {
         Contact(int bit,BlockPos wire,BlockPos neighbor) { this(bit,wire,Objects.requireNonNull(neighbor),-1); }
     }
-    public record Result(long token, String report, String data, List<@NonNull Ghost> ghosts, List<Contact> contacts,Set<BlockPos> connections) {
+    public record RouteStats(int blocks,int repeaters,int low,int high,int minPower,int maxPower,int glass) {}
+    public record Result(long token, String report, String data, List<@NonNull Ghost> ghosts, List<Contact> contacts,Set<BlockPos> connections,RouteStats stats) {
+        Result(long token,String report,String data,List<@NonNull Ghost> ghosts,List<Contact> contacts,Set<BlockPos> connections) {
+            this(token,report,data,ghosts,contacts,connections,null);
+        }
         Result(long token,String report,String data,List<@NonNull Ghost> ghosts,List<Contact> contacts) {
             this(token,report,data,ghosts,contacts,Set.of());
         }
@@ -117,7 +128,10 @@ public final class BuilderServer {
     private static ServerPlayer presetOwner;
     private static volatile long presetToken;
     @NullMarked record Edit(BlockPos pos, BlockState before, BlockState after, BlockState support, boolean isolated) {}
-    private record Change(List<Edit> edits, boolean measurement, Right right, Map<BlockPos,BlockState> guard, List<Contact> contacts) {
+    private record Change(List<Edit> edits, boolean measurement, Right right, Map<BlockPos,BlockState> guard, List<Contact> contacts,BusLibrary.Delta delta) {
+        Change(List<Edit> edits,boolean measurement,Right right,Map<BlockPos,BlockState> guard,List<Contact> contacts) {
+            this(edits,measurement,right,guard,contacts,null);
+        }
         Change(List<Edit> edits,boolean measurement,Right right) { this(edits,measurement,right,null,List.of()); }
         boolean routed() { return guard!=null; }
         Change inverse(List<Edit> reverse, ServerLevel level) {
@@ -132,7 +146,7 @@ public final class BuilderServer {
                 });
                 next=java.util.Collections.unmodifiableMap(snapshot);
             }
-            return new Change(routed()?List.copyOf(reverse.reversed()):reverse,measurement,right,next,contacts);
+            return new Change(routed()?List.copyOf(reverse.reversed()):reverse,measurement,right,next,contacts,delta==null?null:delta.inverse());
         }
         String conflict(ServerPlayer player, Request r) {
             var level=player.level();
@@ -218,17 +232,26 @@ public final class BuilderServer {
         ServerEntityLevelChangeEvents.AFTER_PLAYER_CHANGE_LEVEL.register((_, _, _) -> reset());
         ServerTickEvents.END_SERVER_TICK.register(server -> {
             updateLabAccess(server);
+            if (labGrant!=null && labGrant.server==server && Permissions.allowed(Right.MEASURE)
+                    && Permissions.allowed(Right.BULK)) {
+                var current=server.getPlayerList().getPlayer(Objects.requireNonNull(labGrant.owner));
+                if (current!=null && ProgressiveBus.needsCheck(current)) ProgressiveBus.discover(current,++serial);
+            }
+            ProgressiveBus.tick(server);
             if (preset != null && !allowed(server, presetOwner, preset)) stopPreset();
         });
     }
 
     private static void reset() {
+        ProgressiveBus.reset();
+        BusLibrary.reset();
         labGrant = null;
         stopPreset();
         pending = null;
         backup = null;
         owner = null;
         undo.clear();
+        interruptedBus=null;
         redo.clear();
     }
 
@@ -320,6 +343,71 @@ public final class BuilderServer {
     }
 
     /** Un jeton nul demande un aperçu. Une confirmation doit retrouver le même aperçu non périmé. */
+    // Un seul appel de calcul depuis l'interface par tick du serveur intégré.
+    private static int calculationTick=-1;
+    record Timing(int steps,long searchNs,long previewNs,long peakNs,int overruns) {}
+    static Timing lastCalculation;
+    static long lastConfirmationNs;
+    public static Result calculate(MinecraftServer server,Request request,BusPlanner.Slices slice) {
+        if (!server.isSameThread()) throw new IllegalStateException("Server thread required");
+        if (calculationTick==server.getTickCount()) return null;
+        calculationTick=server.getTickCount();
+        var result=slice.advance(()->run(server,request,0,false));
+        if (result!=null) lastCalculation=new Timing(slice.steps(),slice.searchNanos(),slice.previewNanos(),
+                slice.peakNanos(),slice.overruns());
+        return result;
+    }
+
+    static final class BusPreview {
+        final BusWorld.Result result;
+        final BusLibrary.Creation creation;
+        Change prepared;
+        final List<@NonNull Ghost> ghosts=new ArrayList<>();
+        final Map<String,Integer> counts=new LinkedHashMap<>();
+        final java.util.Iterator<Map.Entry<BlockPos,BlockState>> guard;
+        int index;
+        BusPreview(Request request,BusWorld.Result result) {
+            this.result=result;
+            creation=new BusLibrary.Creation(request);
+            guard=result.guard().entrySet().iterator();
+        }
+
+        Result advance(MinecraftServer server,ServerPlayer player,Request r,BusPlanner.Slices slice) {
+            slice.preparing();
+            var edits=result.edits();
+            while (index<edits.size()) {
+                slice.checkpoint(slice.bit());
+                int end=Math.min(index+16,edits.size());
+                var part=new Change(edits.subList(index,end),true,Right.BULK,Map.of(),List.of());
+                String problem=part.conflict(player,r);
+                if (!problem.isEmpty()) return fail(problem);
+                for (;index<end;index++) {
+                    var e=edits.get(index);
+                    creation.add(e);
+                    if (e.before==e.after) continue;
+                    ghosts.add(ghost(e,BusWorld.tint(e.before,e.after)));
+                    counts.merge(describe(e.before,r)+" → "+describe(e.after,r),1,(left,right)->left+right);
+                }
+            }
+            if (prepared==null) prepared=new Change(edits,true,Right.BULK,result.guard(),result.contacts(),creation.finish(r,slice));
+            while (guard.hasNext()) {
+                slice.checkpoint(slice.bit());
+                var entry=guard.next();
+                var pos=Objects.requireNonNull(entry.getKey());
+                var state=loadedState(player.level(),pos);
+                if (state==null) return fail(r.tr("Secteur déchargé · ","Unloaded area · ")+pos.toShortString());
+                if (state!=entry.getValue()) return fail(r.tr("Voisin modifié · ","Neighbor changed · ")+pos.toShortString());
+            }
+            var change=prepared;
+            var note=new StringBuilder(result.report()).append(ghosts.size()).append(r.tr(" changements · "," changes · "))
+                    .append(edits.getFirst().pos.toShortString()).append(" → ").append(edits.getLast().pos.toShortString());
+            counts.forEach((name,n)->note.append(" · ").append(n).append(" × ").append(name));
+            long token=++serial;
+            pending=new Preview(token,r,change,server.getTickCount()+600L,Permissions.revision());
+            return new Result(token,note.toString(),"",List.copyOf(ghosts),change.contacts,result.connections(),result.stats());
+        }
+    }
+
     public static Result run(MinecraftServer server, Request r, long token) {
         return run(server,r,token,false);
     }
@@ -336,6 +424,8 @@ public final class BuilderServer {
             owner = player;
             backup=ZoneBackup.open(player.level(),player.getUUID());
         }
+        if (ProgressiveBus.busy()) return fail(r.tr("Chantier en cours. Consulte Routage et bus.",
+                "Build in progress. Open Routing and buses."));
         var previous = pending;
         pending = null;
         if (token != 0) {
@@ -344,7 +434,10 @@ public final class BuilderServer {
                 return fail(r.tr("Aperçu expiré. Recalcule-le.", "Preview expired. Generate a new preview."));
             if (r.tool!=Tool.UNDO && !previous.change.contacts.isEmpty() && !acceptContacts)
                 return fail(r.tr("Des fils risquent de se toucher. Vérifie l’aperçu.","Wires may connect unintentionally. Check the preview."));
-            return commit(server, player, previous);
+            long start=System.nanoTime();
+            var applied=commit(server,player,previous);
+            if (r.tool==Tool.BUS) lastConfirmationNs=System.nanoTime()-start;
+            return applied;
         }
         if (r.delay < 1 || r.delay > 4 || r.output.getAxis() == Direction.Axis.Y || r.width < 1 || r.options == null
                 || r.width > 8 && (r.tool!=Tool.BUS || r.options.bus()==null || r.width!=r.options.bus().width()) || r.options.priority < 0 || r.options.priority > 2)
@@ -378,7 +471,22 @@ public final class BuilderServer {
             if (!r.options.bus().valid() || !Permissions.allowed(Right.MEASURE)
                     || !r.options.bus().audit() && !Permissions.allowed(Right.BULK))
                 return fail(r.tr("Vérifie largeur, mesures et édition de zone.","Check width, measurement and area editing."));
+            if (r.options.edit()!=0) {
+                if (r.options.bus().audit() || !Permissions.allowed(Right.BULK)) return fail(r.tr("Accès refusé.","Access denied."));
+                if (r.options.edit()==1) return BusLibrary.inspect(player,r,Math.max(2,++serial));
+                var proposal=BusLibrary.edit(player,r);
+                if (proposal.edits().isEmpty()) return fail(proposal.report());
+                return preview(server,player,r,new Change(proposal.edits(),true,Right.BULK,proposal.guard(),List.of(),proposal.delta()),proposal.report());
+            }
             if (r.second!=null) return pairedPreview(server,player,r);
+            if (ProgressiveBus.required(r)) return ProgressiveBus.start(player,r,++serial);
+            var slice=BusPlanner.Slices.current();
+            if (slice!=null) {
+                if (!slice.bind(player,r,Permissions.revision()))
+                    return fail(slice.steps()>4096?r.tr("Limite totale de calcul atteinte.","Total search limit reached."):
+                            r.tr("Sélection ou monde modifié.","Selection or world changed."));
+                if (slice.preview!=null) return slice.preview.advance(server,player,r,slice);
+            }
             var world=new BusWorld(player,r);
             var result=world.prepare();
             if (result.edits().isEmpty()) {
@@ -391,9 +499,15 @@ public final class BuilderServer {
                 var hints=result.edits().stream().<@NonNull Ghost>map(e->ghost(e,e.after.is(Blocks.REPEATER)?0xffffba64:0)).toList();
                 return new Result(0,result.report(),"",hints);
             }
-            var proposal=preview(server,player,r,new Change(result.edits(),true,Right.BULK,result.guard(),result.contacts()),result.report());
+            if (slice!=null && (slice.calculation!=null || result.edits().size()>384)) {
+                slice.preparing();
+                slice.preview=new BusPreview(r,result);
+                slice.calculation=null;
+                return slice.preview.advance(server,player,r,slice);
+            }
+            var proposal=preview(server,player,r,new Change(result.edits(),true,Right.BULK,result.guard(),result.contacts(),BusLibrary.creation(r,result.edits())),result.report());
             return proposal.token()==0?proposal:new Result(proposal.token(),proposal.report(),proposal.data(),
-                    proposal.ghosts(),proposal.contacts(),result.connections());
+                    proposal.ghosts(),proposal.contacts(),result.connections(),result.stats());
         }
         if (r.tool != Tool.LANE) {
             for (var point : List.<@NonNull BlockPos>of(a, b)) {
@@ -774,7 +888,7 @@ public final class BuilderServer {
                 && permittedShape(level, edit, List.of(), false);
     }
 
-    private static boolean scheduledRepeater(ServerLevel level, @NonNull BlockPos pos, BlockState before) {
+    static boolean scheduledRepeater(ServerLevel level, @NonNull BlockPos pos, BlockState before) {
         return before.is(Blocks.REPEATER) && (level.getBlockTicks().hasScheduledTick(pos, Blocks.REPEATER)
                 || level.getBlockTicks().willTickThisTick(pos, Blocks.REPEATER));
     }
@@ -803,7 +917,7 @@ public final class BuilderServer {
 
     // Les notifications des poses précédentes peuvent changer la forme des fils de cette même ligne.
     // Tous les états étaient strictement identiques à l'aperçu au début de la transaction.
-    private static boolean write(ServerPlayer player, Edit e, List<Edit> written, boolean restoring, boolean routed) {
+    static boolean write(ServerPlayer player, Edit e, List<Edit> written, boolean restoring, boolean routed) {
         var level = player.level();
         var current = level.getBlockState(e.pos);
         if (current != e.before && !(current.is(Blocks.REDSTONE_WIRE) && e.before.is(Blocks.REDSTONE_WIRE)
@@ -931,6 +1045,9 @@ public final class BuilderServer {
         var right = change.right;
         if (!Permissions.allowed(right)) return fail(r.tr("Vérifie les autorisations dans Réglages → Droits.",
                 "Check permissions in Settings → Rights."));
+        if (r.tool==Tool.BUS && r.options.edit()==0 && change.routed() && !r.options.bus().audit()
+                && ProgressiveBus.automatic(edits.size(),change.guard.size()))
+            return ProgressiveBus.confirmed(player,r,++serial,edits,change.guard,change.delta);
         var conflict=change.conflict(player,r);
         if (!conflict.isEmpty())
             return fail(conflict);
@@ -953,12 +1070,19 @@ public final class BuilderServer {
         var reverse = snapshot(level, written);
         if (reverse.size() != written.size()) return interrupted(level, r, written, change);
         if (backup != null) backup.record(written, reverse);
-        if (r.tool == Tool.UNDO) undo.pop();
+        if (r.tool == Tool.UNDO) {
+            undo.pop();
+            if (change==interruptedBus) {
+                ProgressiveBus.undone(interruptedId,edits.size(),player);
+                interruptedBus=null;
+            }
+        }
         else if (r.tool == Tool.REDO) redo.pop();
         else redo.clear();
         var stack = r.tool == Tool.UNDO ? redo : undo;
         stack.push(change.inverse(reverse,level));
         if (stack.size() > 12) stack.removeLast();
+        if (!BusLibrary.record(player,change.delta)) return fail(r.tr("Pose effectuée. Fiche du bus non enregistrée.","Applied. Bus record not saved."));
         if (backup!=null && backup.diskFailure())
             return fail(r.tr("Modifications appliquées. Sauvegarde de zone en mémoire seulement. Reste en jeu.",
                              "Changes applied. Area backup in memory only. Stay in game."));
@@ -989,6 +1113,30 @@ public final class BuilderServer {
                 reverse.add(new Edit(e.pos, actual, e.before, chunk.getBlockState(e.pos.below()), e.isolated));
         }
         return List.copyOf(reverse);
+    }
+
+    private static Change interruptedBus;
+    private static long interruptedId;
+
+    static void linkInterrupted(long id,int count) {
+        if (!undo.isEmpty() && undo.peek().edits.size()==count) {
+            interruptedBus=undo.peek();
+            interruptedId=id;
+        }
+    }
+
+    // Une entrée par section, y compris le préfixe posé en cas d'interruption.
+    static boolean rememberSection(List<Edit> written,List<Edit> reverse,Map<BlockPos,BlockState> guard) {
+        return rememberSection(written,reverse,guard,null);
+    }
+
+    static boolean rememberSection(List<Edit> written,List<Edit> reverse,Map<BlockPos,BlockState> guard,BusLibrary.Delta delta) {
+        if (backup!=null) backup.record(written,reverse);
+        redo.clear();
+        undo.push(new Change(List.copyOf(reverse.reversed()),true,Right.BULK,Collections.unmodifiableMap(guard),List.of(),
+                delta==null?null:delta.inverse()));
+        if (undo.size()>12) undo.removeLast();
+        return backup==null || !backup.diskFailure();
     }
 
     private static Result interrupted(ServerLevel level, Request r, List<Edit> written, Change change) {

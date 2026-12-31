@@ -82,6 +82,23 @@ final class WrenchView {
         long age = System.nanoTime() - activity;
         boolean large = !compact && age < 2_500_000_000L;
         var f = c.font;
+        if ((mode==Mode.ROUTE || mode==Mode.SELECT) && (!modeWheel || !large)) {
+            var settings=BuilderTools.settings();
+            int bits=BuilderTools.routeBits();
+            var stack=settings.blockIcon();
+            String title=mode.title()+" · "+bits+(bits==1?" bit":" bits")+"   "+BuilderTools.points();
+            String controls=tr("Gauche A · Droit B · Maj + droit C","Left A · Right B · Shift + right C");
+            int width=Math.min(g.guiWidth()-16,Math.max(f.width(title),settings.hints?f.width(controls):150)+16);
+            int height=settings.hints?51:38;
+            int left=8,top=g.guiHeight()-height-48;
+            fr.guimex.redstoneengineering.client.overlay.Overlay.reserveWrench(left,top,width,height);
+            Industrial.frame(g,left,top,width,height,92);
+            g.text(f,title,left+7,top+6,Industrial.COPPER,false);
+            g.item(stack,left+6,top+17);
+            g.text(f,f.plainSubstrByWidth(stack.getHoverName().getString(),width-34),left+27,top+21,Industrial.TEXT,false);
+            if (settings.hints) g.text(f,controls,left+7,top+37,Industrial.DIM,false);
+            return;
+        }
         Item item = switch (mode) {
             case BUILD -> part(0);
             case TUNE -> sampleItem(target(c));
@@ -102,7 +119,7 @@ final class WrenchView {
             }
             case COPY -> "#" + BuilderTools.templateSlot() + " · " + BuilderTools.rotation() + "° "
                     + (BuilderTools.mirrored() ? "↔ " : "") + BuilderTools.templateName();
-            case ROUTE -> (bus == 0 ? tr("Trajet", "Path") : "Bus " + (bus+1) + " bits") + " · A → B";
+            case ROUTE -> (BuilderTools.routeBits()==1 ? tr("Trajet", "Path") : "Bus " + BuilderTools.routeBits() + " bits") + " · "+BuilderTools.routeLabel();
             case ROM -> RomWrench.caption();
         };
         if ((mode == Mode.BUILD || mode == Mode.TUNE) && DiodeControls.locked && !detail(item).isEmpty())
@@ -137,6 +154,8 @@ final class WrenchView {
             };
             String menu=Workbench.wrenchKey()+tr(" · Palette"," · Palette");
             if (!modeWheel) hint=menu+"   "+hint;
+            if ((mode==Mode.SELECT || mode==Mode.ROUTE) && !modeWheel)
+                hint=tr("Gauche A · Droit B · Maj + droit C","Left A · Right B · Shift + right C");
             g.centeredText(f, modeWheel ? mode.title() : f.width(hint)>w-10 ? menu+"   "+mode.title() : hint, x+w/2, header, Industrial.COPPER);
             if (modeWheel) {
                 for (int d : new int[]{-1,1}) {

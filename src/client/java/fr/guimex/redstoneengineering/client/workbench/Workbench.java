@@ -490,8 +490,8 @@ public final class Workbench {
 
     public static void selectionHint(Panel p) {
         if (Wrench.equipped(Minecraft.getInstance()))
-            p.text(tr("Maj + molette → Sélection. Clic gauche pour A, clic droit pour B.",
-                    "Shift + scroll to Select. Left-click to set A and right-click to set B."));
+            p.text(tr("Sélection · clic gauche pour A, droit pour B. Maj + clic droit pour C. Répète sur C pour la retirer.",
+                    "Select · left-click for A, right-click for B. Shift + right-click for C. Repeat on C to clear it."));
         else if (selected == 4) p.text(selectionKeys());
         else p.button(tr("Équiper Sélection A/B", "Equip selection A/B") + " · " + keyName(action), () -> equip(4));
     }

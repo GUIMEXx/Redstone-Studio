@@ -52,6 +52,7 @@ public final class Bus3DJourney implements FabricClientGameTest {
             input.pressKey(InputConstants.KEY_F7);
             game.waitForScreen(Panel.class);
             if (point==a) click(game,"Routage et bus");
+            click(game,"Zone");
             click(game,point==a?"Fixer A":"Fixer B");
             if (point==a) {input.pressKey(InputConstants.KEY_F7);game.waitFor(c->c.gui.screen()==null,30);}
         }
@@ -61,13 +62,18 @@ public final class Bus3DJourney implements FabricClientGameTest {
         server.runCommand("tp @a "+(view.getX()+0.5)+" "+view.getY()+" "+(view.getZ()+0.5)+" 135 28");
         game.waitTicks(6);
         click(game,"Bus");
+        click(game,"Court");
+        click(game,"Rapide");
+        click(game,"Compact");
+        click(game,"Auto");
+        click(game,"Paramètres avancés");
         click(game,"A · Horizontal");
         click(game,"B · Horizontal");
         game.takeScreenshot("choix-bus");
-        click(game,"Tracer le bus");
+        click(game,"Voir le trajet");
         game.waitTicks(10);
         game.takeScreenshot("apercu-bus");
-        click(game,"Confirmer");
+        click(game,"Construire");
         game.waitTicks(8);
         input.pressKey(InputConstants.KEY_F7);
         game.waitFor(c->c.gui.screen()==null,30);

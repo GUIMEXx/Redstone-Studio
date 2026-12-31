@@ -70,7 +70,7 @@ final class WrenchPalette extends Screen {
         for(int i=0;i<8;i++) {
             int slot=i;
             choice(8+i*33,142,31,i==0?tr("Fil","Wire"):""+(i+1),
-                    Wrench.mode==Mode.ROUTE && Wrench.bus==i,()->Wrench.select(Mode.ROUTE,slot));
+                    Wrench.mode==Mode.ROUTE && BuilderTools.routeBits()==i+1,()->Wrench.select(Mode.ROUTE,slot));
         }
         choice(8,185,86,tr("Inspecteur","Inspector"),false,inspect);
         choice(96,185,86,tr("Instruments","Instruments"),false,instruments);
@@ -98,7 +98,7 @@ final class WrenchPalette extends Screen {
         }
         g.text(font,tr("Composants","Parts"),x+9,y+67,Industrial.COPPER,false);
         g.text(font,tr("Routage · fils du bus","Routing · bus lines"),x+9,y+130,Industrial.COPPER,false);
-        g.text(font,tr("Clic gauche · départ A   Clic droit · arrivée B et aperçu","Left-click · start A   Right-click · end B and preview"),x+9,y+167,Industrial.DIM,false);
+        g.text(font,tr("Gauche A · Droit B · Maj + clic droit C","Left A · Right B · Shift + right-click C"),x+9,y+167,Industrial.DIM,false);
     }
 
     @Override public boolean isPauseScreen() { return false; }

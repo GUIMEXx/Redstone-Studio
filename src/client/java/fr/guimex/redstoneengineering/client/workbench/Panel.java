@@ -170,6 +170,7 @@ public final class Panel extends Screen implements Navigation.Page {
     }
 
     private void reflow(Row row) {
+        if (row.percent!=null) return;
         if (row.source != null) {
             row.previous = null;
             return;
@@ -308,6 +309,7 @@ public final class Panel extends Screen implements Navigation.Page {
     private static final class Row {
         List<AbstractWidget> widgets = List.of();
         Supplier<String> source;
+        java.util.function.IntSupplier percent;
         String previous;
         List<FormattedCharSequence> lines = List.of();
         int top, height, ink, naturalWidth, grid, gridColumns;
@@ -363,7 +365,8 @@ public final class Panel extends Screen implements Navigation.Page {
         barNames.clear();
         tabButtons.clear();
         bodyStart = HEADER;
-        var box = WindowBounds.fit(width, height, windowX, windowY, preferredWidth, preferredHeight);
+        int initialHeight=page==Workbench.Page.ROUTE && preferredHeight<0?346:preferredHeight;
+        var box = WindowBounds.fit(width, height, windowX, windowY, preferredWidth, initialHeight);
         x = full ? 0 : box.x();
         w = full ? width : box.width();
         h = preferredHeight < 0 && page == Workbench.Page.HOME ? Math.min(box.height(), 196) : box.height();
@@ -466,11 +469,24 @@ public final class Panel extends Screen implements Navigation.Page {
     public void text(String value) { label(() -> value, TEXT); }
     public void live(Supplier<String> source) { label(source, COPPER); }
 
+    public void progress(java.util.function.IntSupplier percent) {
+        Row row=new Row();
+        row.percent=percent;
+        row.height=10;
+        rows.add(row);
+    }
+
     private void label(Supplier<String> source, int color) {
         Row row = new Row();
         row.source = source;
         row.ink = color;
         rows.add(row);
+    }
+
+    public void hint(String label,String tip,Runnable action) {
+        var button=command(9,0,w-22,label,action);
+        button.setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.literal(Objects.requireNonNull(tip))));
+        widgets(button);
     }
 
     public void button(String label, Runnable action) {
@@ -716,6 +732,12 @@ public final class Panel extends Screen implements Navigation.Page {
             for (var widget : row.widgets) {
                 widget.setAlpha(progress);
                 widget.extractRenderState(g, mx, my >= start && my < end ? my : -1, delta);
+            }
+            if (row.percent!=null) {
+                int value=Math.max(0,Math.min(100,row.percent.getAsInt()));
+                int left=x+9, length=w-22;
+                g.fill(left,top,left+length,top+6,ink(INNER));
+                if (value>0) g.fill(left,top,left+length*value/100,top+6,ink(COPPER));
             }
             if (!row.lines.isEmpty()) {
                 var pose = g.pose();

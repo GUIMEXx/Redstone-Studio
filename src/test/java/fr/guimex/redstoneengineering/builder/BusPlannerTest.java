@@ -36,6 +36,60 @@ final class BusPlannerTest {
         return plan;
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(Mode.class)
+    void horizontalMatrix(Mode mode) {
+        for (int width:new int[]{1,2,4,8,14,16,24,32}) {
+            boolean sync=width%4==0;
+            var config=new Config(width,32,Layout.SOUTH,Layout.SOUTH,2,2,mode,sync,true,true,
+                    new Finish(Material.WOOL,DyeColor.BLUE),Map.of(),null,null,false);
+            var via=mode==Mode.MANUAL?A.east(20):null;
+            var plan=new BusPlanner(config,world,false).plan(A,A.east(48),via);
+            assertTrue(plan.valid(),width+" "+plan.reason());
+            assertEquals(width,plan.lines().size());
+            for (var line:plan.lines()) {
+                var start=A.south(2*line.bit());
+                assertEquals(start,line.path().getFirst());
+                assertEquals(start.east(48),line.path().getLast());
+                if (via!=null) assertTrue(line.path().contains(start.east(20)));
+                assertTrue(line.outputPower(15)>0);
+                if (sync || mode==Mode.SYNC) assertEquals(plan.lines().getFirst().ticks(),line.ticks());
+            }
+        }
+    }
+
+    @Test void economyUsesNearbySupportsInThreeDimensions() {
+        var config=new Config(2,32,Layout.SOUTH,Layout.SOUTH,2,2,Mode.ECONOMY,true,true,true,
+                new Finish(Material.WOOL,DyeColor.BLUE),Map.of(),null,null,false);
+        var existing=new Space() {
+            public boolean clear(BlockPos p) { return true; }
+            public int cost(BlockPos p,int bit) {
+                return p.getY()==100 && (p.getZ()==-1 || p.getZ()==3)?0:1;
+            }
+        };
+        var plan=new BusPlanner(config,existing,false).plan(A,A.east(48),null);
+        assertTrue(plan.valid(),plan.reason());
+        for (var line:plan.lines())
+            assertTrue(line.path().stream().filter(p->existing.cost(p,line.bit())==0).count()>=44);
+    }
+
+    @Test void oppositeRowsAndParallelNeighbour() {
+        var config=new Config(2,32,Layout.SOUTH,Layout.NORTH,2,2,Mode.AUTO,true,true,true,
+                new Finish(Material.WOOL,DyeColor.BLUE),Map.of(),null,null,false);
+        for (int x=0;x<=32;x++) {
+            forbidden.add(A.east(x).north(2));
+            forbidden.add(A.east(x).north(4));
+        }
+        var end=A.east(32).south(8);
+        var plan=new BusPlanner(config,world,false).plan(A,end,null);
+        assertTrue(plan.valid(),plan.reason());
+        for (var line:plan.lines()) {
+            assertEquals(A.south(line.bit()*2),line.path().getFirst());
+            assertEquals(end.north(line.bit()*2),line.path().getLast());
+            for (var p:line.path()) assertTrue(p.getZ()>=0);
+        }
+    }
+
     @Test void verticalAndHorizontal() {
         for(var layout:List.of(Layout.UP,Layout.RIGHT,Layout.DOWN,Layout.MATRIX))
             assertEquals(16,plan(layout,layout,16,A.east(140),null).lines().size());

@@ -28,6 +28,73 @@ public final class BuilderGameTest {
     }
 
     @GameTest
+    public void slicedCreationKeepsTheSameRecord(GameTestHelper test) {
+        var config=new BusPlanner.Config(1,32,BusPlanner.Layout.RIGHT,BusPlanner.Layout.RIGHT,2,2,
+                BusPlanner.Mode.AUTO,true,true,true,new BusPlanner.Finish(BusPlanner.Material.WOOL,DyeColor.BLUE),
+                java.util.Map.of(),null,null,false);
+        var r=new Request(Objects.requireNonNull(UUID.randomUUID()),test.getLevel().dimension(),A,A.east(64),
+                Tool.BUS,Direction.EAST,1,false,DyeColor.BLUE,1,true,null,null,"",new BuilderServer.Options(0,0,null,null,config));
+        var edits=new ArrayList<BuilderServer.Edit>();
+        var air=Objects.requireNonNull(Blocks.AIR.defaultBlockState());
+        var wire=Objects.requireNonNull(Blocks.REDSTONE_WIRE.defaultBlockState());
+        var stone=Objects.requireNonNull(Blocks.STONE.defaultBlockState());
+        for(int i=0;i<65;i++) edits.add(new BuilderServer.Edit(Objects.requireNonNull(A.east(i)),air,wire,stone,false));
+        edits.add(new BuilderServer.Edit(A,air,stone,stone,false));
+        var creation=new BusLibrary.Creation(r);
+        edits.forEach(creation::add);
+        var slices=new BusPlanner.Slices(3);
+        BusLibrary.Delta result=null;
+        while (result==null && slices.steps()<100) result=slices.advance(()->creation.finish(r,slices));
+        test.assertTrue(slices.steps()>1 && result!=null && result.equals(BusLibrary.creation(r,edits)),"Grouped state mismatch");
+        var existing=new BusLibrary.Creation(r);
+        existing.add(new BuilderServer.Edit(A,stone,wire,stone,false));
+        test.assertTrue(existing.finish(r,slices)==null,"Existing support cannot become owned");
+        test.succeed();
+    }
+
+    @GameTest
+    public void darkDustBetweenRepeaters(GameTestHelper test) {
+        for(int x=-2;x<=2;x++) {
+            var p=A.east(x);
+            test.setBlock(p.below(),Blocks.STONE);
+            test.setBlock(p,Math.abs(x)==2?Objects.requireNonNull(Blocks.REPEATER.defaultBlockState()
+                    .setValue(RepeaterBlock.FACING,Direction.WEST)):Blocks.REDSTONE_WIRE.defaultBlockState());
+        }
+        var port=Objects.requireNonNull(test.absolutePos(A));
+        var input=new PortTrace(test.getLevel(),port,Direction.WEST,true,java.util.Map.of());
+        var output=new PortTrace(test.getLevel(),port,Direction.EAST,false,java.util.Map.of());
+        test.assertTrue(input.input()==14 && !input.active(),"A éteint, une perte depuis le relais");
+        test.assertTrue(output.minimum()==2,"Une perte avant le relais aval");
+        test.setBlock(A.west(),Objects.requireNonNull(Blocks.REPEATER.defaultBlockState()
+                .setValue(RepeaterBlock.FACING,Direction.EAST)));
+        var reversed=new PortTrace(test.getLevel(),port,Direction.WEST,true,java.util.Map.of());
+        test.assertTrue(reversed.input()==0,"Relais à contre-sens");
+        test.succeed();
+    }
+
+    @GameTest
+    public void tapBetweenDiodes(GameTestHelper test) {
+        var port=Objects.requireNonNull(test.absolutePos(A));
+        for (var dir:Direction.Plane.HORIZONTAL) {
+            var flow=Objects.requireNonNull(dir);
+            for (int i=-2;i<=2;i++) {
+                var p=A.relative(flow,i);
+                test.setBlock(p.below(),Blocks.STONE);
+                test.setBlock(p,Math.abs(i)==2?Objects.requireNonNull(Blocks.REPEATER.defaultBlockState()
+                        .<Direction,Direction>setValue(RepeaterBlock.FACING,flow.getOpposite())):Blocks.REDSTONE_WIRE.defaultBlockState());
+            }
+            var side=Objects.requireNonNull(flow.getClockWise());
+            var trace=new PortTrace(test.getLevel(),port,side,true,java.util.Map.of());
+            test.assertTrue(trace.input()==14 && !trace.assumed(),"Side tap "+flow);
+            test.setBlock(A.relative(flow,-2),Blocks.AIR);
+            var unpowered=new PortTrace(test.getLevel(),port,side,true,java.util.Map.of());
+            test.assertTrue(unpowered.input()==0,"Receiver alone "+flow);
+            for(int i=-2;i<=2;i++) test.setBlock(A.relative(flow,i),Blocks.AIR);
+        }
+        test.succeed();
+    }
+
+    @GameTest
     public void dedicatedServerCannotPreviewOrCommit(GameTestHelper test) {
         test.setBlock(A.below(), Blocks.STONE);
         var request = request(test, Tool.DUST);

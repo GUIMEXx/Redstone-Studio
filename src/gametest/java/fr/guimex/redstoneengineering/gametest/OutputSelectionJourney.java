@@ -30,10 +30,11 @@ public final class OutputSelectionJourney implements FabricClientGameTest {
             WrenchClientGameTest.aim(game,server,b,28);
             game.runOnClient(_->{
                 BuilderTools.action("selection",true);
-                Workbench.wrenchSettings(true,2);
+                Workbench.wrenchSettings(true,0);
             });
             game.waitForScreen(Panel.class);
-            click(game,"Largeur · 2 bits");
+            click(game,"+");
+            click(game,"Paramètres avancés");
             click(game,"Sorties · 1");
             click(game,"Pointer en jeu");
             for (var point:java.util.List.of(b.south(2),b.south(2),b.south(4))) {
@@ -47,11 +48,11 @@ public final class OutputSelectionJourney implements FabricClientGameTest {
             game.waitFor(mc->mc.gui.screen() instanceof Panel p && p.children().stream().anyMatch(x->x instanceof Button btn
                     && btn.getMessage().getString().equals("Sorties · 3")),40);
             game.takeScreenshot("outputs");
-            click(game,"Tracer le bus");
+            click(game,"Voir le trajet");
             game.waitTicks(14);
             game.takeScreenshot("split");
             game.waitFor(mc->mc.gui.screen() instanceof Panel p && p.children().stream().anyMatch(x->x instanceof Button btn
-                    && btn.getMessage().getString().equals("Confirmer")),40);
+                    && btn.getMessage().getString().equals("Construire")),40);
         }
     }
 }

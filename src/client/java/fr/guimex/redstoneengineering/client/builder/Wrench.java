@@ -39,7 +39,7 @@ public final class Wrench {
     }
     public static boolean hud = true, compact, ghost = true;
     static Mode mode = Mode.BUILD;
-    static int index, bus;
+    static int index;
     static boolean modeWheel;
     static long activity;
     private static boolean equipped, shifted;
@@ -61,7 +61,7 @@ public final class Wrench {
         scroll=0;
         mode=next;
         if (slot>=0 && next==Mode.BUILD) { index=slot; facing=null; }
-        if (slot>=0 && next==Mode.ROUTE) bus=slot;
+        if (slot>=0 && next==Mode.ROUTE) BuilderTools.settings().width(slot+1);
         client.gui.setScreen(null);
         if (enter) RomWrench.enter();
         touch(false);
@@ -93,7 +93,6 @@ public final class Wrench {
         equipped = false;
         mode = Mode.BUILD;
         index = wheel.getFirst();
-        bus = 0;
         facing = null;
         scroll = 0;
     }
@@ -202,7 +201,7 @@ public final class Wrench {
                 changed();
             }
             case COPY -> BuilderTools.changeSlot(n);
-            case ROUTE -> bus = Math.floorMod(bus + n, 8);
+            case ROUTE -> BuilderTools.settings().width(1+Math.floorMod(BuilderTools.routeBits()-1+n,32));
             case ROM -> RomWrench.scroll(n);
         }
         return true;
@@ -292,6 +291,10 @@ public final class Wrench {
         if (!input(c, window)) return false;
         touch(false);
         if (BuilderTools.outputClick(button == MOUSE_BUTTON_RIGHT)) return true;
+        if ((mode==Mode.SELECT || mode==Mode.ROUTE) && button==MOUSE_BUTTON_RIGHT && c.hasShiftDown()) {
+            BuilderTools.wrenchOutput(mode==Mode.SELECT?0:BuilderTools.routeBits());
+            return true;
+        }
         if (mode == Mode.ROM && button == MOUSE_BUTTON_MIDDLE) RomWrench.assembler();
         else if (button == MOUSE_BUTTON_MIDDLE) pick(c);
         else switch (mode) {
@@ -308,7 +311,7 @@ public final class Wrench {
             }
             case ROUTE -> {
                 if (button == MOUSE_BUTTON_LEFT) BuilderTools.routeStart();
-                else Workbench.wrenchPreview(true, bus == 0 ? 0 : bus + 1);
+                else Workbench.wrenchPreview(true, BuilderTools.routeBits());
             }
         }
         return true;
@@ -324,7 +327,7 @@ public final class Wrench {
             case BUILD, TUNE, ROM -> 1;
             case SELECT -> 0;
             case COPY -> 3;
-            case ROUTE -> bus == 0 ? 1 : 2;
+            case ROUTE -> 0;
         });
     }
 }
