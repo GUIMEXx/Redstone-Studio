@@ -14,24 +14,40 @@ final class StructureRouteTest {
         public int cost(BlockPos p,int bit) { return 1; }
     };
 
-    @ParameterizedTest @ValueSource(ints={16,20,24})
-    void singleLandingAndClassicSpiral(int height) {
-        var f=new StructureFixture(2,2,Direction.EAST,new BlockPos(0,200,0));
-        var cfg=f.config();
-        var legacy=new Config(2,32,cfg.start(),cfg.end(),3,2,Mode.AUTO,true,true,true,
-                cfg.base(),Map.of(),null,null,false);
-        for (var option:List.of(cfg,legacy)) {
-            var plan=new BusPlanner(option,empty,false).plan(f.a(),f.a().below(height),null);
-            assertTrue(plan.valid(),plan.reason());
-            for (var line:plan.lines()) {
-                var path=line.path();
-                assertEquals(path.getLast(),path.get(path.size()-2).east().below());
-                if (option==cfg) {
-                    assertEquals(height+3,path.size());
-                    assertEquals(1,line.ticks());
-                } else if (height==24) {
-                    assertEquals(29,path.size());
-                    assertEquals(2,line.ticks());
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"16,25,1,6", "20,29,2,8", "24,29,2,8"})
+    void singleLandingAndClassicSpiral(int height,int classicLength,int classicTicks,int classicExit) {
+        for (var dir:Direction.Plane.HORIZONTAL) for (boolean zFirst:new boolean[]{false,true}) {
+            var f=new StructureFixture(2,2,Objects.requireNonNull(dir),new BlockPos(0,200,0));
+            var cfg=f.config();
+            var legacy=new Config(2,32,cfg.start(),cfg.end(),3,2,Mode.AUTO,true,true,true,
+                    cfg.base(),Map.of(),null,null,false);
+            for (var option:List.of(cfg,legacy)) {
+                var plan=new BusPlanner(option,empty,zFirst).plan(f.a(),f.a().below(height),null);
+                assertTrue(plan.valid(),f+" "+plan.reason());
+                assertEquals(2,plan.lines().size());
+                boolean compact=option.mode()==Mode.COMPACT;
+                for (var line:plan.lines()) {
+                    var path=line.path();
+                    var origin=f.port(false,line.bit());
+                    var side=zFirst?f.side().getOpposite():f.side();
+                    int steps=compact?(height==24?12:8):classicExit;
+                    int landing=path.size()-1-steps;
+                    System.out.println("R03B SPIRAL "+height+" "+option.mode()+" "+dir+" "+side+" "+line.bit()
+                            +" cells="+path.size()+" RT="+line.ticks()+" relays="+line.delays());
+                    assertEquals(compact?height+3:classicLength,path.size());
+                    assertEquals(compact?1:classicTicks,line.ticks());
+                    assertEquals(line.ticks(),line.delays().size());
+                    assertEquals(origin,path.getFirst());
+                    assertEquals(origin.below(height),path.getLast());
+                    assertEquals(path.getLast(),path.get(path.size()-2).relative(dir).below());
+                    // La dernière volée descend deux fois avant tout pas plat.
+                    var base=Objects.requireNonNull(path.get(landing));
+                    assertEquals(origin.below(height-(compact?steps:height/3)).relative(dir,compact?-2:0),base);
+                    var first=base.relative(side).below();
+                    assertEquals(first,path.get(landing+1));
+                    assertEquals(first.relative(compact?dir:dir.getOpposite()).below(),path.get(landing+2));
+                    assertEquals(base.getY()-(!compact && height!=24?2:3),path.get(landing+3).getY());
                 }
             }
         }

@@ -148,6 +148,29 @@ public final class StructureJourney implements FabricClientGameTest {
         server.runOnServer(s->s.overworld().setBlockAndUpdate(view.below(),Blocks.AIR.defaultBlockState()));
     }
 
+    // Une seule inscription Fabric pour toutes les sessions du banc.
+    private static volatile ServerTickEvents.@org.jspecify.annotations.Nullable EndTick observer;
+    private static int lastTick=-1, calls;
+    static {
+        ServerTickEvents.END_SERVER_TICK.register(server->{
+            var active=observer;
+            if (active!=null) active.onEndTick(server);
+        });
+    }
+
+    private static void observe(MinecraftServer s,Fronts fronts) {
+        observer=current->{
+            if (current!=s) return;
+            int tick=current.getTickCount();
+            if (tick!=lastTick) {
+                calls=0;
+                lastTick=tick;
+            }
+            calls++;
+            fronts.tick(current);
+        };
+    }
+
     @Override public void runTest(@NonNull ClientGameTestContext game) {
         try (var world=game.worldBuilder().adjustSettings(v->v.setGameMode(WorldCreationUiState.SelectedGameMode.CREATIVE)).create()) {
             var server=world.getServer();
@@ -163,11 +186,17 @@ public final class StructureJourney implements FabricClientGameTest {
                 server.runCommand("weather clear");
                 game.waitTicks(35);
                 var fronts=new Fronts();
+                server.runOnServer(s->observe(s,new Fronts()));
+                game.waitTicks(4);
                 server.runOnServer(s->{
-                    var ref=new java.lang.ref.WeakReference<>(s);
-                    ServerTickEvents.END_SERVER_TICK.register(current->{
-                        if (current==ref.get()) fronts.tick(current);
-                    });
+                    System.out.println("R03B première session appels/tick="+calls);
+                    if (calls!=1) throw new AssertionError("StructureJourney appels/tick="+calls);
+                    observe(s,fronts);
+                });
+                game.waitTicks(4);
+                server.runOnServer(_->{
+                    System.out.println("R03B seconde session appels/tick="+calls);
+                    if (calls!=1) throw new AssertionError("StructureJourney appels/tick="+calls);
                 });
                 game.getInput().pressKey(InputConstants.KEY_F1);
                 for (int width:new int[]{1,2,4,8}) for (var direction:Direction.Plane.HORIZONTAL) {
@@ -211,6 +240,7 @@ public final class StructureJourney implements FabricClientGameTest {
                     server.runOnServer(s->stations.forEach(r->r.clear(s.overworld())));
                 }
             } finally {
+                observer=null;
                 game.getInput().pressKey(InputConstants.KEY_F1);
                 if (Permissions.selected()!=rights) Permissions.privateWorld(rights);
             }
