@@ -409,6 +409,99 @@ public final class BusPlanner {
         return finish(lines,true);
     }
 
+    // Un coude avant et après la tour. Les deux passes du routeur inversent les axes.
+    private void horizontal(List<BlockPos> path,BlockPos target) {
+        for (int pass=0;pass<2;pass++) {
+            boolean x=(pass==0)!=zFirst;
+            var p=path.getLast();
+            int delta=x?target.getX()-p.getX():target.getZ()-p.getZ();
+            var dir=x?Direction.EAST:Direction.SOUTH;
+            for (int i=1;i<=Math.abs(delta);i++) path.add(p.relative(dir,Integer.signum(delta)*i));
+        }
+    }
+
+    // Ne conserver aucun état du monde entre ticks. Rejouer le meilleur essai
+    // sur les blocs actuels avant de comparer les candidats suivants.
+    private record VerticalKey(BlockPos a,BlockPos b,Config config,boolean zFirst,boolean coupling) {}
+    private static final class VerticalCursor {
+        final VerticalKey key;
+        int visited,winner;
+        VerticalCursor(VerticalKey key) { this.key=key; }
+    }
+
+    private Plan vertical(BlockPos a,BlockPos b) {
+        var slice=Slices.current();
+        var cursor=slice==null?null:slice.vertical(new VerticalKey(a,b,config,zFirst,space.previewCoupling()));
+        int attempt=0;
+        int dy=b.getY()-a.getY();
+        var foot=b.atY(a.getY());
+        var middle=a.offset((b.getX()-a.getX())/2,0,(b.getZ()-a.getZ())/2);
+        var anchors=new LinkedHashSet<>(List.of(a,foot,middle,new BlockPos(a.getX(),a.getY(),b.getZ()),
+                new BlockPos(b.getX(),a.getY(),a.getZ())));
+        Plan best=fail(0,"path");
+        var mode=config.mode.ranked()?config.mode:Mode.SHORT;
+        // Élargir le détour seulement si aucun palier plus proche ne convient.
+        for (int radius:new int[]{0,5,-1,12,24,48}) {
+            boolean split=radius<0;
+            if (split) {
+                if (dy<30 || a.equals(foot)) continue;
+                anchors.clear();
+                anchors.add(a);
+            } else if (radius>0) {
+                anchors.clear();
+                for (var dir:X) anchors.add(middle.relative(Objects.requireNonNull(dir),radius));
+            }
+            for (var anchor:anchors) for (var direction:zFirst?Z:X) {
+                Slices.checkCurrent();
+                attempt++;
+                if (slice!=null && cursor!=null) {
+                    if (attempt<=cursor.visited) {
+                        if (attempt!=cursor.winner) continue;
+                        cursor.winner=0;
+                    } else {
+                        if (slice.remaining<=0) throw new Yield();
+                        slice.remaining-=a.distManhattan(Objects.requireNonNull(b))+2*Math.abs(radius)+16;
+                        cursor.visited=attempt;
+                    }
+                }
+                var dir=Objects.requireNonNull(direction);
+                var origin=Objects.requireNonNull(anchor);
+                var trial=new BusPlanner(config,space,zFirst);
+                if (a.equals(foot)) {
+                    trial.access.add(a.relative(towerForward().getOpposite()));
+                    trial.access.add(b.relative(towerForward()));
+                }
+                var path=new ArrayList<BlockPos>();
+                path.add(a);
+                horizontal(path,origin);
+                var top=origin.atY(b.getY());
+                if (split) {
+                    var halfway=origin.above(dy/2);
+                    var lower=ladder(origin,halfway,0,dir);
+                    if (lower.isEmpty()) continue;
+                    path.addAll(lower.subList(1,lower.size()));
+                    origin=foot.atY(halfway.getY());
+                    horizontal(path,origin);
+                    top=origin.atY(b.getY());
+                }
+                var tower=dy>0?ladder(origin,top,0,dir):spiral(origin,top,0,dir.getClockWise(),dir);
+                if (tower.isEmpty()) continue;
+                path.addAll(tower.subList(1,tower.size()));
+                horizontal(path,b);
+                if (path.size()>capacity || path.stream().anyMatch(p->space.cost(p,0)<0)) continue;
+                var line=new Line(0,path,new TreeMap<>());
+                if (!trial.claim(line,false)) continue;
+                var candidate=trial.finish(List.of(line),false);
+                if (candidate.valid()) {
+                    best=RouteSelection.choose(best,candidate,mode,space);
+                    if (cursor!=null && best==candidate) cursor.winner=attempt;
+                }
+            }
+            if (best.valid()) break;
+        }
+        return best;
+    }
+
     Plan plan(BlockPos a,BlockPos b,BlockPos via) {
         if (config.split()) {
             if (config.valid() && config.alternating && config.outlets.size()==1 && config.stairs
@@ -423,6 +516,12 @@ public final class BusPlanner {
         }
         int dx=Math.abs(a.getX()-b.getX()), dz=Math.abs(a.getZ()-b.getZ());
         int rise=Math.abs(b.getY()-a.getY());
+        if (config.valid() && config.width==1 && config.stairs && config.branch==null && via==null
+                && rise>14 && rise>Math.max(dx,dz) && (long)rise+dx+dz<=512
+                && (config.mode==Mode.AUTO || config.mode==Mode.COMPACT || config.mode==Mode.SYNC)) {
+            var composed=vertical(a,b);
+            if (composed.valid()) return composed;
+        }
         if (config.valid() && config.width>1 && config.stairs && config.branch==null && via==null
                 && config.start==config.end && (config.start==Layout.UP || config.start==Layout.DOWN)
                 && Math.min(dx,dz)<=1 && rise>0 && Math.max(dx,dz)>=rise+2 && (long)(dx+dz+1)*config.width<=capacity
@@ -974,6 +1073,10 @@ public final class BusPlanner {
     // Chaque tour monte ou descend de trois ou quatre marches. Les paliers
     // alternent de côté pour ramener le dernier tour sur l'axe des repères.
     private List<BlockPos> spiral(BlockPos start,BlockPos end,int bit,Direction side) {
+        return spiral(start,end,bit,side,towerForward());
+    }
+
+    private List<BlockPos> spiral(BlockPos start,BlockPos end,int bit,Direction side,@NonNull Direction forward) {
         int height=Math.abs(end.getY()-start.getY());
         if (height<3 || height>capacity-cells) return List.of();
         int rise=Integer.signum(end.getY()-start.getY());
@@ -988,7 +1091,7 @@ public final class BusPlanner {
                 int upper=4*((height+7)/8);
                 steps=f==0?upper:height-upper;
             }
-            Direction out=f%2==0?towerForward():towerForward().getOpposite();
+            Direction out=f%2==0?forward:forward.getOpposite();
             int turns=(steps+3)/4;
             // Un tour rectangulaire si la hauteur ne se décompose pas en 3 et 4.
             int width=steps==5?2:1;
@@ -1002,7 +1105,6 @@ public final class BusPlanner {
                     boolean exit=rise<0 && f==flights-1;
                     if (exit) {
                         // La dernière poudre doit pointer vers la lampe en aval.
-                        var forward=towerForward();
                         d=i==0?side:i<=width?forward.getOpposite():i==width+1?side.getOpposite():forward;
                         // Revenir de deux cases sur l’axe après le palier unique.
                         if (bridge && t==0 && i==1) d=forward;
@@ -1060,6 +1162,14 @@ public final class BusPlanner {
         static Slices current() { return ACTIVE.get(); }
         void pauseLine(int lane) { bit=lane; checkActive(); throw new Yield(); }
         private final List<Frontier> searches=new ArrayList<>();
+        private final List<VerticalCursor> verticals=new ArrayList<>();
+        private int verticalIndex;
+        private VerticalCursor vertical(VerticalKey key) {
+            if (verticalIndex<verticals.size() && !verticals.get(verticalIndex).key.equals(key))
+                verticals.subList(verticalIndex,verticals.size()).clear();
+            if (verticalIndex==verticals.size()) verticals.add(new VerticalCursor(key));
+            return verticals.get(verticalIndex++);
+        }
         private int index,remaining,bit,expanded;
         private final java.util.function.BooleanSupplier valid;
         private boolean cancelled;
@@ -1087,6 +1197,7 @@ public final class BusPlanner {
         }
         public <T> @org.jspecify.annotations.Nullable T advance(java.util.function.Supplier<T> action) {
             index=0;
+            verticalIndex=0;
             remaining=1200;
             ACTIVE.set(this);
             try {

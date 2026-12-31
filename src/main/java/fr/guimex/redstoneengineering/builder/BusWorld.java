@@ -213,7 +213,7 @@ final class BusWorld implements BusPlanner.Space {
                     "Cannot isolate B and C. Leave a straight section on each branch.");
             case "relay" -> tr("Prévois une section droite et plate pour le répéteur.","Leave a straight, flat section for a repeater.");
             case "sync" -> tr("Pas de palier pour synchroniser. Allonge le tracé.","No room to synchronize. Extend the path.");
-            case "budget" -> tr("Limite de calcul ou de cases. Réduis la largeur ou découpe le trajet.","Search or cell limit reached. Use fewer bits or split the route.");
+            case "budget" -> tr("Limite de calcul atteinte. Essaie un trajet plus court.","Search limit reached. Try a shorter route.");
             case "ports","markers" -> tr("Repères confondus ou largeur invalide.","Overlapping ports or invalid width.");
             case "contact" -> tr("Deux fils risquent de se toucher. Déplace le passage ou change l’écart.","Wires may connect. Move the waypoint or adjust spacing.");
             default -> obstruction!=null?tr("Libère le support (joueur ou entité) en ","Move away from the support at ")+obstruction.toShortString()
@@ -580,9 +580,9 @@ final class BusWorld implements BusPlanner.Space {
             return result;
         }
         if (!plan.valid()) {
-            if (limited || BusPlanner.Slices.exhausted())
-                return fail("Bit "+plan.failed()+tr(" · Calcul limité. Place un passage près de l’obstacle ou sépare les fils.",
-                        " · Search limit. Add a waypoint near the obstacle or split the wires."));
+            if (limited || BusPlanner.Slices.exhausted() || plan.reason().equals("budget"))
+                return fail("Bit "+plan.failed()+tr(" · Limite de calcul atteinte. Essaie un trajet plus court.",
+                        " · Search limit reached. Try a shorter route."));
             if (config.width()>1 && config.supports() && !plan.reason().equals("budget")) {
                 for(int bit=0;bit<config.width();bit++) {
                     for(var port:List.of(from.get(bit),to.get(bit))) {

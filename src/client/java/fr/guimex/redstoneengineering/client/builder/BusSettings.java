@@ -383,7 +383,7 @@ final class BusSettings {
 
     boolean advanced() { return advanced; }
 
-    private void selectMode(Panel p,Mode choice) {
+    private void selectMode(Panel p,@NonNull Mode choice) {
         mode=choice;
         BuilderTools.refresh(p);
     }
