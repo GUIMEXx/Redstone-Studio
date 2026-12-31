@@ -12,6 +12,15 @@ import static org.junit.jupiter.api.Assertions.*;
 final class ProgressiveBusTest {
     private static final BlockPos A=new BlockPos(-150,180,0);
 
+    @Test void confirmedPreviewBudget() {
+        assertFalse(ProgressiveBus.automatic(12,75));
+        assertFalse(ProgressiveBus.automatic(64,512));
+        assertTrue(ProgressiveBus.automatic(65,100));
+        assertTrue(ProgressiveBus.automatic(32,513));
+        assertTrue(ProgressiveBus.automatic(1584,4000));
+        assertTrue(ProgressiveBus.automatic(2216,6000));
+    }
+
     private Request bus(BlockPos end,Layout layout,int width,BlockPos via) {
         var cfg=new Config(width,32,layout,layout,2,2,Mode.AUTO,true,true,true,
                 new Finish(Material.WOOL,DyeColor.BLUE),Map.of(),null,null,false);

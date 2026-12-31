@@ -73,6 +73,23 @@ public final class BusLibrary {
         return new Delta(null,pack(r,states));
     }
 
+    // Les états réels ont été regroupés au fil du contrôle final sur le serveur.
+    // Le travail asynchrone ne reçoit que le chemin et la fiche figée.
+    static java.util.concurrent.CompletableFuture<Boolean> recordConfirmed(ServerPlayer player,Delta delta,
+            Map<BlockState,List<Long>> groups) {
+        reset();
+        var target=file(player,delta.after.route.a());
+        var packed=new ArrayList<Group>();
+        groups.forEach((state,positions)->packed.add(new Group(Block.getId(state),state.toString(),positions)));
+        var saved=new Saved(delta.after.route,packed);
+        return java.util.concurrent.CompletableFuture.supplyAsync(()->{
+            try {
+                BusJournal.atomic(target,BusJournal.encode(saved));
+                return true;
+            } catch (IOException | RuntimeException error) { return false; }
+        });
+    }
+
     static boolean record(ServerPlayer player,Delta delta) {
         if (delta==null) return true;
         reset();

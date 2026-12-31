@@ -192,10 +192,22 @@ public final class ProgressiveJourney implements FabricClientGameTest {
                 WorkbenchGameTest.click(game,"Vitesse · Normale");
                 game.waitFor(_->stage().speed()==128,30);
                 game.takeScreenshot("route06a-ready");
+                var base=stage();
+                int[] over={0};
+                long[] last={base.nanos(),0};
+                observer=_ -> {
+                    var current=stage();
+                    last[1]=Math.max(last[1],current.nanos()-last[0]);
+                    if (current.nanos()-last[0]>3_000_000L) over[0]++;
+                    last[0]=current.nanos();
+                };
                 WorkbenchGameTest.click(game,"Confirmer la construction");
                 game.getInput().pressKey(InputConstants.KEY_F7);
                 game.waitFor(c->c.gui.screen()==null,30);
                 waitPhase(game,Phase.DONE);
+                observer=null;
+                System.out.println("R07G large ticks="+(stage().ticks()-base.ticks())+" ns="+(stage().nanos()-base.nanos())
+                        +" peak="+last[1]+" over="+over[0]+" writes="+stage().writes()+" maxWrites="+stage().maxWrites());
                 check(stage().writes()==19264 && stage().maxWrites()<=128 && stage().completed()==10,stage().toString());
                 game.getInput().pressKey(InputConstants.KEY_F1);
                 game.waitTicks(10);

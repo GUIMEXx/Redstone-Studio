@@ -417,7 +417,7 @@ public final class BuilderTools {
             case RECOVER -> tr("Construction sauvegardée","Saved build");
             case RESTORE_READY -> tr("Vérifié","Checked");
             case RESTORE -> tr("Retrait des blocs","Removing blocks");
-            case PLAN -> tr("Calcul","Planning");
+            case PLAN -> job.totalWrites()==job.cells()?tr("Vérification","Checking"):tr("Calcul","Planning");
             case READY -> tr("Prêt","Ready");
             case BUILD -> tr("Construction en cours","Building");
             case VERIFY -> tr("Contrôle","Checking");
@@ -427,7 +427,8 @@ public final class BuilderTools {
         String state=job.paused()?tr("En pause","Paused"):phase;
         String placed=job.writes()+tr(" blocs posés"," blocks placed");
         return switch(job.phase()) {
-            case BUILD -> state+" · "+(100L*job.checked()/Math.max(1,job.cells()))+" % · "+placed;
+            case BUILD -> state+" · "+(100L*job.writes()/Math.max(1,job.totalWrites()))+" % · "
+                    +job.writes()+" / "+job.totalWrites()+tr(" blocs"," blocks");
             case RECOVER, RESTORE_READY, DONE -> state+" · "+placed;
             case RESTORE -> state+" · "+job.writes()+tr(" blocs restants"," blocks left");
             default -> state;
@@ -442,7 +443,7 @@ public final class BuilderTools {
                 var current=ProgressiveBus.status();
                 if (current==null || current.id()!=job.id()) return 0;
                 if (current.phase()==ProgressiveBus.Phase.VERIFY || current.phase()==ProgressiveBus.Phase.DONE) return 100;
-                return (int)(100L*current.checked()/Math.max(1,current.cells()));
+                return (int)(100L*current.writes()/Math.max(1,current.totalWrites()));
             });
         long id=job.id();
         p.button(showBuildDetails?tr("Masquer les détails","Hide details"):tr("Détails","Details"),
@@ -468,7 +469,7 @@ public final class BuilderTools {
             p.text(tr("Retirer les blocs posés par le mod ?","Remove the blocks placed by the mod?"));
             p.primary(tr("Retirer ces blocs","Remove these blocks"),()->command(id,Action.RESTORE));
         } else if (job.phase()==ProgressiveBus.Phase.READY) {
-            p.text(tr("Signal prévu en sortie · ","Expected output strength · ")+job.power()
+            if (job.power()>0) p.text(tr("Signal prévu en sortie · ","Expected output strength · ")+job.power()
                     +tr(" pour une entrée de 15."," with an input of 15."));
             p.primary(tr("Confirmer la construction","Confirm construction"),()->command(id,Action.CONFIRM));
         } else p.button(job.paused()?tr("Reprendre","Resume"):tr("Pause","Pause"),
@@ -481,6 +482,8 @@ public final class BuilderTools {
             default -> job.speed()+tr(" blocs/tick"," blocks/tick");
         },()->command(id,Action.SPEED));
         p.button(tr("Arrêter et garder les blocs","Stop and keep blocks"),()->command(id,Action.CANCEL));
+        if (job.phase()==ProgressiveBus.Phase.BUILD && job.cells()==job.totalWrites() && job.paused())
+            p.button(tr("Annuler et restaurer","Cancel and restore"),()->command(id,Action.REVIEW_RESTORE));
         if (job.phase()==ProgressiveBus.Phase.BUILD)
             p.text(tr("Après l’arrêt, utilise Annuler pour retirer les blocs.",
                     "After stopping, use Undo to remove the blocks."));

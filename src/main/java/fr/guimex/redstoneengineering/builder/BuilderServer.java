@@ -247,6 +247,7 @@ public final class BuilderServer {
         backup = null;
         owner = null;
         undo.clear();
+        interruptedBus=null;
         redo.clear();
     }
 
@@ -879,7 +880,7 @@ public final class BuilderServer {
                 && permittedShape(level, edit, List.of(), false);
     }
 
-    private static boolean scheduledRepeater(ServerLevel level, @NonNull BlockPos pos, BlockState before) {
+    static boolean scheduledRepeater(ServerLevel level, @NonNull BlockPos pos, BlockState before) {
         return before.is(Blocks.REPEATER) && (level.getBlockTicks().hasScheduledTick(pos, Blocks.REPEATER)
                 || level.getBlockTicks().willTickThisTick(pos, Blocks.REPEATER));
     }
@@ -1036,6 +1037,9 @@ public final class BuilderServer {
         var right = change.right;
         if (!Permissions.allowed(right)) return fail(r.tr("Vérifie les autorisations dans Réglages → Droits.",
                 "Check permissions in Settings → Rights."));
+        if (r.tool==Tool.BUS && r.options.edit()==0 && change.routed() && !r.options.bus().audit()
+                && ProgressiveBus.automatic(edits.size(),change.guard.size()))
+            return ProgressiveBus.confirmed(player,r,++serial,edits,change.guard,change.delta);
         var conflict=change.conflict(player,r);
         if (!conflict.isEmpty())
             return fail(conflict);
@@ -1058,7 +1062,13 @@ public final class BuilderServer {
         var reverse = snapshot(level, written);
         if (reverse.size() != written.size()) return interrupted(level, r, written, change);
         if (backup != null) backup.record(written, reverse);
-        if (r.tool == Tool.UNDO) undo.pop();
+        if (r.tool == Tool.UNDO) {
+            undo.pop();
+            if (change==interruptedBus) {
+                ProgressiveBus.undone(interruptedId,edits.size(),player);
+                interruptedBus=null;
+            }
+        }
         else if (r.tool == Tool.REDO) redo.pop();
         else redo.clear();
         var stack = r.tool == Tool.UNDO ? redo : undo;
@@ -1097,11 +1107,26 @@ public final class BuilderServer {
         return List.copyOf(reverse);
     }
 
+    private static Change interruptedBus;
+    private static long interruptedId;
+
+    static void linkInterrupted(long id,int count) {
+        if (!undo.isEmpty() && undo.peek().edits.size()==count) {
+            interruptedBus=undo.peek();
+            interruptedId=id;
+        }
+    }
+
     // Une entrée par section, y compris le préfixe posé en cas d'interruption.
     static boolean rememberSection(List<Edit> written,List<Edit> reverse,Map<BlockPos,BlockState> guard) {
+        return rememberSection(written,reverse,guard,null);
+    }
+
+    static boolean rememberSection(List<Edit> written,List<Edit> reverse,Map<BlockPos,BlockState> guard,BusLibrary.Delta delta) {
         if (backup!=null) backup.record(written,reverse);
         redo.clear();
-        undo.push(new Change(List.copyOf(reverse.reversed()),true,Right.BULK,Collections.unmodifiableMap(guard),List.of()));
+        undo.push(new Change(List.copyOf(reverse.reversed()),true,Right.BULK,Collections.unmodifiableMap(guard),List.of(),
+                delta==null?null:delta.inverse()));
         if (undo.size()>12) undo.removeLast();
         return backup==null || !backup.diskFailure();
     }

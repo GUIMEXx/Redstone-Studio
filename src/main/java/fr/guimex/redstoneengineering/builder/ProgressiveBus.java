@@ -8,6 +8,10 @@ import net.minecraft.core.Direction;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.RepeaterBlock;
+import net.minecraft.world.phys.shapes.CollisionContext;
+import java.util.concurrent.CompletableFuture;
 import net.minecraft.world.level.block.state.BlockState;
 import org.jspecify.annotations.NonNull;
 import java.util.*;
@@ -18,7 +22,8 @@ public final class ProgressiveBus {
     public enum Action { CHECK, REVIEW_RESTORE, RESTORE, CONFIRM, PAUSE, RESUME, SPEED, CANCEL, CLOSE }
     public record Status(long id,Phase phase,boolean paused,int speed,int checked,int cells,int sections,
                          int completed,int writes,int delay,int power,int ticks,long nanos,long peakNanos,
-                         long planningNanos,long planningPeak,int maxWrites,long workerNanos,long workerPeak,String route,String message) {
+                         long planningNanos,long planningPeak,int maxWrites,long workerNanos,long workerPeak,String route,String message,
+                         int totalWrites,int overruns) {
         public boolean active() { return phase!=Phase.DONE && phase!=Phase.STOPPED; }
     }
 
@@ -31,7 +36,10 @@ public final class ProgressiveBus {
     static boolean busy() { return job!=null; }
     private static ServerPlayer inspected;
 
-    static void reset() { job=null; status=null; inspected=null; }
+    static void reset() {
+        if (job!=null) job.pending.join();
+        job=null; status=null; inspected=null;
+    }
 
     static boolean needsCheck(ServerPlayer player) { return inspected!=player && !busy(); }
 
@@ -42,6 +50,18 @@ public final class ProgressiveBus {
             var entry=new BusJournal(player).load();
             if (entry==null) return;
             var r=entry.route().request(player);
+            if (entry.format()==2) {
+                var resumed=new ProgressiveBus(player,r,id,true);
+                resumed.journal.exact(entry.signature());
+                resumed.exact=resumed.new Confirmed(resumed.journal.read(entry.signature()));
+                if (entry.writes()>resumed.cells) throw new IllegalArgumentException();
+                resumed.phase=Phase.RECOVER;
+                resumed.writes=resumed.saved=entry.writes();
+                resumed.speed=entry.speed();
+                resumed.publish();
+                job=resumed;
+                return;
+            }
             if (!canPlan(r) || entry.writes()>2*SectionRoute.LIMIT || entry.obstacles()!=null && entry.obstacles().size()>8)
                 throw new IllegalArgumentException();
             var resumed=new ProgressiveBus(player,r,id);
@@ -58,8 +78,25 @@ public final class ProgressiveBus {
             job=resumed;
         } catch (java.io.IOException | RuntimeException error) {
             status=new Status(id,Phase.STOPPED,false,64,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,"",
-                    "Sauvegarde illisible. / Cannot read saved build.");
+                    "Sauvegarde illisible. / Cannot read saved build.",0,0);
         }
+    }
+
+    static boolean automatic(int edits,int neighbors) {
+        return edits>64 || neighbors>CHECKS*4;
+    }
+
+    static Result confirmed(ServerPlayer player,Request r,long id,List<Edit> edits,Map<BlockPos,BlockState> guard,BusLibrary.Delta delta) {
+        var current=new ProgressiveBus(player,r,id,true);
+        try {
+            if (current.journal.load()!=null) return new Result(0,r.tr("Un chantier est sauvegardé.","A saved build exists."));
+        } catch (java.io.IOException | RuntimeException error) {
+            return new Result(0,r.tr("Sauvegarde illisible.","Cannot read saved build."));
+        }
+        current.exact=current.new Confirmed(edits,guard,delta);
+        job=current;
+        current.publish();
+        return new Result(0,r.tr("Vérification avant construction…","Checking before building…"));
     }
 
     static boolean required(Request r) {
@@ -135,6 +172,13 @@ public final class ProgressiveBus {
         if (!current.allowed(server)) return;
         switch(action) {
             case CHECK, REVIEW_RESTORE -> {
+                if (action==Action.REVIEW_RESTORE && current.exact!=null && current.phase==Phase.BUILD && current.writes>0) {
+                    current.paused=false;
+                    current.restoring=true;
+                    current.checked=0;
+                    current.phase=Phase.PLAN;
+                    break;
+                }
                 if (current.phase!=Phase.RECOVER) return;
                 current.restoring=action==Action.REVIEW_RESTORE && current.saved>0;
                 current.phase=Phase.PLAN;
@@ -148,10 +192,11 @@ public final class ProgressiveBus {
             case RESUME -> current.paused=false;
             case SPEED -> {
                 current.speed=current.speed==128?16:current.speed*2;
-                if (current.saved>=0 && !current.journal.save(current.request,current.writes,current.speed))
+                if (current.saved>=0 && (!current.pending.join() || !current.journal.save(current.request,current.writes,current.speed)))
                     current.stop(current.request.tr("Écriture impossible.","Cannot save."));
             }
             case CANCEL -> {
+                current.pending.join();
                 if (current.saved>=0 && !current.journal.clear()) return;
                 current.stop(current.request.tr("Annulé","Cancelled"));
             }
@@ -163,7 +208,7 @@ public final class ProgressiveBus {
                     }
                     current.saved=current.writes;
                     current.phase=Phase.BUILD;
-                    current.checked=current.writes/2;
+                    current.checked=current.exact==null?current.writes/2:current.writes;
                     if (current.checked==current.cells) { current.phase=Phase.VERIFY; current.checked=0; }
                 }
             }
@@ -176,9 +221,13 @@ public final class ProgressiveBus {
         var current=job;
         if (current==null) return;
         if (current.phase==Phase.RECOVER) return;
-        if (!current.allowed(server)) {
+        if (!current.pending.isDone()) return;
+        if (!current.pending.join() && (current.exact==null || !current.exact.recording)) {
+            current.stop(current.request.tr("Sauvegarde impossible.","Cannot save progress."));
+        } else if (!current.allowed(server)) {
             current.stop(current.request.tr("Autorisation modifiée","Permission changed"));
         } else if (current.paused || current.phase==Phase.READY || current.phase==Phase.RESTORE_READY) return;
+        else if (current.exact!=null) current.exact.step();
         else current.step();
         current.publish();
     }
@@ -196,6 +245,15 @@ public final class ProgressiveBus {
     private final List<BlockPos> obstacles=new ArrayList<>();
     private final BusJournal journal;
     private int saved=-1;
+    private Confirmed exact;
+    private CompletableFuture<Boolean> pending=CompletableFuture.completedFuture(true);
+    private int overruns;
+
+    private void saveProgress() {
+        int count=writes,rate=speed;
+        saved=count;
+        pending=CompletableFuture.supplyAsync(()->journal.save(request,count,rate));
+    }
     private boolean restoring;
     private final int length,width;
     private int cells,sections;
@@ -211,6 +269,10 @@ public final class ProgressiveBus {
     private long nanos,peak,planning,planningPeak,workerNanos,workerPeak;
 
     private ProgressiveBus(ServerPlayer player,Request r,long id) {
+        this(player,r,id,false);
+    }
+
+    private ProgressiveBus(ServerPlayer player,Request r,long id,boolean confirmed) {
         this.player=player;
         request=r;
         journal=new BusJournal(player);
@@ -221,7 +283,7 @@ public final class ProgressiveBus {
         width=config.width();
         cells=width*length;
         span=COLUMNS*width;
-        if (!supported(r)) search=new SectionRoute(r.a(),r.b(),r.options(),obstacles);
+        if (!confirmed && !supported(r)) search=new SectionRoute(r.a(),r.b(),r.options(),obstacles);
         sections=(length+COLUMNS-1)/COLUMNS;
         route=width+" bits · A "+r.a().toShortString()+" → B "+r.b().toShortString()+" · "+(2*cells)+r.tr(" blocs"," blocks");
         side=BusPlanner.right(r.a(),r.b());
@@ -237,7 +299,7 @@ public final class ProgressiveBus {
         status=new Status(id,phase,paused,speed,checked,cells,sections,completed,writes,
                 shape!=null?shape.delay():pattern==null?0:pattern.ticks(),shape!=null?shape.power():pattern==null?0:pattern.outputPower(15),
                 ticks,nanos,peak,planning,planningPeak,maxWrites,workerNanos,workerPeak,route,message+(memoryOnly?
-                request.tr(" · sauvegarde en mémoire seulement"," · in-memory backup only"):""));
+                request.tr(" · sauvegarde en mémoire seulement"," · in-memory backup only"):""),exact==null?2*cells:cells,overruns);
     }
 
     // Un seul profil électrique pour des lignes parallèles identiques dans le vide.
@@ -282,7 +344,7 @@ public final class ProgressiveBus {
             route=width+" bits · A "+request.a().toShortString()+" → B "+request.b().toShortString()+" · "+2*cells+request.tr(" blocs"," blocks");
         }
         if (shape==null && pattern==null && !timing()) stop(request.tr("Puissance inaccessible","Output power unreachable"));
-        for(int i=0;job==this && i<CHECKS && Math.abs(writes-before)<speed && System.nanoTime()-start<SLICE_NS;i++) {
+        for(int i=0;job==this && i<CHECKS && Math.abs(writes-before)<speed && System.nanoTime()-start<SLICE_NS-400_000;i++) {
             if (phase==Phase.RESTORE) {
                 if (!removeLast()) break;
                 continue;
@@ -324,10 +386,7 @@ public final class ProgressiveBus {
                 break;
             }
         }
-        if (job==this && before!=writes) {
-            if (journal.save(request,writes,speed)) saved=writes;
-            else stop(request.tr("Sauvegarde impossible.","Cannot save progress."));
-        }
+        if (job==this && before!=writes) saveProgress();
         measure(start,plan,before);
     }
 
@@ -335,6 +394,7 @@ public final class ProgressiveBus {
         long elapsed=System.nanoTime()-start;
         ticks++;
         nanos+=elapsed;
+        if (elapsed>SLICE_NS) overruns++;
         peak=Math.max(peak,elapsed);
         if (plan) { planning+=elapsed; planningPeak=Math.max(planningPeak,elapsed); }
         maxWrites=Math.max(maxWrites,Math.abs(writes-before));
@@ -467,8 +527,310 @@ public final class ProgressiveBus {
         guard=new HashMap<>();
     }
 
+    // Les sections historiques reconstruisent des paires air/support. Ici les ports
+    // et supports existants rendent ce modèle inexact. Garder les Edit confirmés.
+    private final class Confirmed {
+        final List<Edit> source;
+        final List<Edit> order=new ArrayList<>();
+        final List<Edit> wires=new ArrayList<>();
+        final List<Edit> inputs=new ArrayList<>();
+        int inputCount;
+        final Set<BlockPos> connectLast=new HashSet<>();
+        final Map<BlockPos,Edit> targets=new HashMap<>();
+        final Map<BlockPos,BlockState> neighbors;
+        final Map<Integer,String> palette=new HashMap<>();
+        final long[] changes,surroundings;
+        final BusLibrary.Delta delta;
+        Iterator<Map.Entry<BlockPos,BlockState>> cursor;
+        int offset;
+        boolean initial;
+        final List<Edit> reverse=new ArrayList<>();
+        final Map<BlockState,List<Long>> groups=new LinkedHashMap<>();
+        boolean recording;
+
+        Confirmed(List<Edit> edits,Map<BlockPos,BlockState> around,BusLibrary.Delta record) {
+            source=edits;
+            neighbors=around;
+            delta=record;
+            initial=true;
+            changes=new long[4*edits.size()];
+            surroundings=new long[2*around.size()];
+            initialize(edits.size());
+            for (int bit=0;bit<width;bit++) {
+                var port=Objects.requireNonNull(request.options().pins().a().getOrDefault(bit,
+                        BusPlanner.port(request.a(),config.start(),bit,config,side)));
+                connectLast.add(port);
+                // Si la poudre en A existe déjà, différer le raccord qui la rejoint.
+                if (around.containsKey(port)) for (var dir:Direction.Plane.HORIZONTAL)
+                    for (int y=-1;y<=1;y++) connectLast.add(port.relative(Objects.requireNonNull(dir)).above(y));
+            }
+        }
+
+        Confirmed(BusJournal.Image image) {
+            source=List.of();
+            inputCount=image.inputs();
+            neighbors=new HashMap<>();
+            changes=image.edits();
+            surroundings=image.neighbors();
+            palette.putAll(image.palette());
+            for (int i=0;i<changes.length;i+=4) {
+                var e=new Edit(BlockPos.of(changes[i]),state(changes[i+1]),state(changes[i+2]),state(changes[i+3]),false);
+                if (targets.put(e.pos(),e)!=null || e.before().hasBlockEntity() || e.after().hasBlockEntity()
+                        || !material(e.after()) || !e.before().isAir() && (config.replace()==null
+                        || e.before()!=BusWorld.block(config.replace()))) throw new IllegalArgumentException();
+                order.add(e);
+            }
+            for (int i=0;i<surroundings.length;i+=2)
+                neighbors.put(BlockPos.of(surroundings[i]),state(surroundings[i+1]));
+            delta=image.library()?BusLibrary.creation(request,order):null;
+            initialize(order.size());
+        }
+
+        private boolean material(BlockState state) {
+            if (signal(state)) return true;
+            for (int bit=0;bit<width;bit++) {
+                var finish=config.finish(bit);
+                if (state==BusWorld.block(finish) || state.is(Blocks.STAINED_GLASS.pick(finish.color()))) return true;
+            }
+            return false;
+        }
+
+        private void initialize(int count) {
+            cells=count;
+            sections=1;
+            route=width+" bits · A "+request.a().toShortString()+" → B "+request.b().toShortString();
+        }
+
+        private @NonNull BlockState state(long number) {
+            int code=Math.toIntExact(number);
+            var value=Block.stateById(code);
+            if (!value.toString().equals(palette.get(code))) throw new IllegalArgumentException();
+            return value;
+        }
+
+        private int code(BlockState value) {
+            int number=Block.getId(value);
+            palette.computeIfAbsent(number,_ -> value.toString());
+            return number;
+        }
+
+        private boolean signal(BlockState value) {
+            return value.is(Blocks.REDSTONE_WIRE) || value.is(Blocks.REPEATER);
+        }
+
+        private boolean matches(BlockState expected,BlockState actual) {
+            if (actual==expected) return true;
+            if (actual==null || expected==null) return false;
+            if (expected.is(Blocks.REDSTONE_WIRE)) return actual.is(Blocks.REDSTONE_WIRE);
+            return expected.is(Blocks.REPEATER) && actual.is(Blocks.REPEATER)
+                    && actual.getValue(RepeaterBlock.FACING)==expected.getValue(RepeaterBlock.FACING)
+                    && actual.getValue(RepeaterBlock.DELAY).equals(expected.getValue(RepeaterBlock.DELAY))
+                    && !actual.getValue(RepeaterBlock.LOCKED);
+        }
+
+        private void conflict(BlockPos pos) {
+            stop(request.tr("Bloc modifié ou inaccessible · ","Changed or unavailable block · ")+pos.toShortString());
+        }
+
+        private boolean neighbor(@NonNull BlockPos p) {
+            var current=BuilderServer.loadedState(player.level(),p);
+            if (current==null) return false;
+            var expected=placed.get(p);
+            if (expected!=null) return matches(expected,current);
+            var future=targets.get(p);
+            if (future!=null) return current==future.before();
+            var old=neighbors.get(p);
+            return old==null || old==current || writes>0 && old.is(Blocks.REDSTONE_WIRE) && current.is(Blocks.REDSTONE_WIRE);
+        }
+
+        private boolean clear(@NonNull BlockPos pos) {
+            if (!BusWorld.available(player,pos)) { conflict(pos); return false; }
+            for (int y=-1;y<=1;y++) {
+                var p=pos.above(y);
+                if (!neighbor(p)) { conflict(p); return false; }
+                for (var dir:Direction.Plane.HORIZONTAL) {
+                    var q=p.relative(Objects.requireNonNull(dir));
+                    if (!neighbor(q)) { conflict(q); return false; }
+                }
+            }
+            return true;
+        }
+
+        private void validate() {
+            if (checked<cells) {
+                var e=initial?source.get(checked):order.get(checked);
+                var p=e.pos();
+                var level=player.level();
+                if (!BusWorld.available(player,p)) { conflict(p); return; }
+                var actual=level.getBlockState(p);
+                if (checked<writes) {
+                    if (!matches(e.after(),actual) || restoring && placed.containsKey(p) && placed.get(p)!=actual) {
+                        conflict(p);
+                        return;
+                    }
+                    placed.put(p,actual);
+                } else if (!restoring && (actual!=e.before() || level.getBlockState(p.below())!=placed.getOrDefault(p.below(),e.support())
+                        || BuilderServer.scheduledRepeater(level,p,actual)
+                        || !level.isUnobstructed(e.after(),p,CollisionContext.empty()))) {
+                    conflict(p);
+                    return;
+                }
+                if (initial) {
+                    if (targets.put(p,e)!=null) { conflict(p); return; }
+                    if (!signal(e.after())) order.add(e);
+                    else if (connectLast.contains(p)) inputs.add(e);
+                    else wires.add(e);
+                }
+                checked++;
+                return;
+            }
+            // Tous les supports avant les signaux. Remonter les lignes de B/C vers A.
+            if (initial && !wires.isEmpty()) { order.add(wires.removeLast()); return; }
+            if (initial && !inputs.isEmpty()) { order.add(inputs.removeLast()); inputCount++; return; }
+            if (initial && offset<changes.length) {
+                var e=order.get(offset/4);
+                changes[offset++]=e.pos().asLong();
+                changes[offset++]=code(e.before());
+                changes[offset++]=code(e.after());
+                changes[offset++]=code(e.support());
+                return;
+            }
+            if (cursor==null) cursor=neighbors.entrySet().iterator();
+            if (cursor.hasNext()) {
+                var entry=cursor.next();
+                var p=Objects.requireNonNull(entry.getKey());
+                if (!neighbor(p)) { conflict(p); return; }
+                if (initial) {
+                    surroundings[offset-changes.length]=p.asLong();
+                    surroundings[offset-changes.length+1]=code(entry.getValue());
+                    offset+=2;
+                }
+                return;
+            }
+            cursor=null;
+            if (!initial) {
+                phase=restoring?Phase.RESTORE_READY:Phase.READY;
+                return;
+            }
+            initial=false;
+            long key=UUID.randomUUID().getLeastSignificantBits();
+            journal.exact(key);
+            var image=new BusJournal.Image(key,palette,changes,surroundings,delta!=null,inputCount);
+            int rate=speed;
+            pending=CompletableFuture.supplyAsync(()->journal.store(image) && journal.save(request,0,rate));
+            saved=0;
+            checked=0;
+            phase=Phase.BUILD;
+        }
+
+        private void writeNext(boolean remove) {
+            var e=order.get(remove?writes-1:writes);
+            var p=e.pos();
+            if (!clear(p)) return;
+            var level=player.level();
+            var support=level.getBlockState(p.below());
+            if (support!=placed.getOrDefault(p.below(),e.support()) && !matches(placed.get(p.below()),support)) {
+                conflict(p.below());
+                return;
+            }
+            var now=level.getBlockState(p);
+            if (remove && now!=placed.get(p)) { conflict(p); return; }
+            var change=remove?new Edit(p,now,e.before(),support,false):new Edit(p,e.before(),e.after(),support,false);
+            if (!BuilderServer.write(player,change,List.of(),remove,true)) { conflict(p); return; }
+            if (remove) {
+                placed.remove(p);
+                writes--;
+            } else {
+                placed.put(p,level.getBlockState(p));
+                writes++;
+            }
+            refreshDust(p);
+            checked=writes;
+            if (remove && writes==0) complete();
+            if (!remove && writes==cells) { phase=Phase.VERIFY; checked=0; }
+        }
+
+        private void verify() {
+            if (checked<cells) {
+                var e=order.get(checked++);
+                if (!clear(e.pos())) return;
+                var level=player.level();
+                var state=level.getBlockState(e.pos());
+                reverse.add(new Edit(e.pos(),state,e.before(),level.getBlockState(e.pos().below()),false));
+                if (delta!=null) groups.computeIfAbsent(state,_ -> new ArrayList<>()).add(e.pos().asLong());
+                return;
+            }
+            if (cursor==null) cursor=neighbors.entrySet().iterator();
+            if (cursor.hasNext()) {
+                var p=Objects.requireNonNull(cursor.next().getKey());
+                if (!neighbor(p)) { conflict(p); return; }
+                guard.put(p,player.level().getBlockState(p));
+                return;
+            }
+            if (delta!=null && !recording) {
+                recording=true;
+                pending=BusLibrary.recordConfirmed(player,delta,groups);
+                return;
+            }
+            if (!pending.join()) message=request.tr("Fiche du bus non enregistrée.","Bus record not saved.");
+            history(true);
+            completed=1;
+            complete();
+        }
+
+        private void history(boolean success) {
+            if (!success) {
+                reverse.clear();
+                for (int i=0;i<writes;i++) {
+                    var e=order.get(i);
+                    var p=e.pos();
+                    var expected=placed.get(p);
+                    if (expected==null) return;
+                    reverse.add(new Edit(p,expected,e.before(),Objects.requireNonNull(placed.getOrDefault(p.below(),e.support())),false));
+                }
+            }
+            if (!BuilderServer.rememberSection(order.subList(0,writes),reverse,success?guard:neighbors,success?delta:null))
+                memoryOnly=true;
+        }
+
+        void step() {
+            long start=System.nanoTime();
+            int before=writes;
+            var stage=phase;
+            int inputStart=cells-inputCount;
+            for (int i=0;i<CHECKS*8 && job==ProgressiveBus.this && phase==stage && pending.isDone()
+                    && Math.abs(writes-before)<speed && System.nanoTime()-start<SLICE_NS-400_000;i++) {
+                if (stage==Phase.BUILD && writes==inputStart && writes>before) break;
+                switch (stage) {
+                    case PLAN -> validate();
+                    case BUILD, RESTORE -> writeNext(stage==Phase.RESTORE);
+                    case VERIFY -> verify();
+                    default -> throw new IllegalStateException();
+                }
+            }
+            if (job==ProgressiveBus.this && before!=writes) saveProgress();
+            measure(start,stage==Phase.PLAN,before);
+        }
+    }
+
+    static void undone(long id,int count,ServerPlayer player) {
+        if (status==null || status.id!=id || status.phase!=Phase.STOPPED || status.writes!=count) return;
+        var journal=new BusJournal(player);
+        try {
+            var entry=journal.load();
+            if (entry==null || entry.writes()!=count) return;
+            if (entry.format()==2) journal.exact(entry.signature());
+            journal.clear();
+        } catch (java.io.IOException | RuntimeException error) {
+            // Une sauvegarde qui ne correspond plus au préfixe doit être conservée.
+        }
+    }
+
     private void stop(String reason) {
+        boolean prefix=exact!=null?placed.size()==writes:batch.size()==writes;
+        if (exact!=null && writes>0) exact.history(false);
         remember();
+        if (prefix && writes>0) BuilderServer.linkInterrupted(id,writes);
         phase=Phase.STOPPED;
         message=reason+(writes==0?"":request.tr(" · pose arrêtée, Annuler par section"," · stopped, Undo by section"));
         job=null;

@@ -159,7 +159,8 @@ public final class CalculationJourney implements FabricClientGameTest {
             System.out.println("R07E preview intact");
         });
         click(game,"Confirmer");
-        game.waitTicks(12);
+        game.waitFor(_->ProgressiveBus.status()!=null && !ProgressiveBus.status().active(),500);
+        if (ProgressiveBus.status().phase()!=ProgressiveBus.Phase.DONE) throw new AssertionError(ProgressiveBus.status());
         game.takeScreenshot("R07E-confirmation");
         game.getInput().pressKey(InputConstants.KEY_F7);
         game.waitFor(c->c.gui.screen()==null,30);

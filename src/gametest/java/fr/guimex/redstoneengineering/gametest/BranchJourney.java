@@ -2,6 +2,7 @@ package fr.guimex.redstoneengineering.gametest;
 
 import fr.guimex.redstoneengineering.builder.BuilderServer;
 import fr.guimex.redstoneengineering.builder.BusCopy;
+import fr.guimex.redstoneengineering.builder.ProgressiveBus;
 import net.minecraft.client.gui.components.EditBox;
 
 import com.mojang.blaze3d.platform.InputConstants;
@@ -101,8 +102,10 @@ public final class BranchJourney implements FabricClientGameTest {
             var preview=BuilderServer.run(s,r,0);
             check(preview.token()!=0 && preview.contacts().isEmpty(),preview.report());
             var result=BuilderServer.run(s,r,preview.token());
-            check(result.report().contains("appliqué"),result.report());
+            if (ProgressiveBus.status()==null) check(result.report().contains("appliqué"),result.report());
+            else check(ProgressiveBus.status().phase()==ProgressiveBus.Phase.PLAN,result.report());
         });
+        awaitBuild(game,server);
         game.waitTicks(18);
         server.runOnServer(s->{
             var level=s.overworld();
@@ -111,7 +114,15 @@ public final class BranchJourney implements FabricClientGameTest {
         });
     }
 
-    private static void scenario(ClientGameTestContext game,TestServerContext server,int width,String bits,boolean independent) {
+    private static void awaitBuild(ClientGameTestContext game,TestServerContext server) {
+        if (ProgressiveBus.status()==null) return;
+        game.waitFor(_->!ProgressiveBus.status().active(),500);
+        var status=ProgressiveBus.status();
+        check(status.phase()==ProgressiveBus.Phase.DONE && status.writes()==status.totalWrites(),status.toString());
+        server.runOnServer(s->ProgressiveBus.control(s,status.id(),ProgressiveBus.Action.CLOSE));
+    }
+
+    public static void scenario(ClientGameTestContext game,TestServerContext server,int width,String bits,boolean independent) {
         var a=new BlockPos(-24,180,0);
         var b=a.east(48);
         var c=a.east(18).north(width==8?14:34);
@@ -143,8 +154,10 @@ public final class BranchJourney implements FabricClientGameTest {
             ghosts.addAll(preview.ghosts());
             check(ghosts.size()==ghosts.stream().map(g->g.pos()).distinct().count(),"Double placement");
             var result=BuilderServer.run(s,r,preview.token());
-            check(result.report().contains("appliqué"),result.report());
+            if (ProgressiveBus.status()==null) check(result.report().contains("appliqué"),result.report());
+            else check(ProgressiveBus.status().phase()==ProgressiveBus.Phase.PLAN,result.report());
         });
+        awaitBuild(game,server);
         int wait=Math.max(delay[0],delay[1])+5;
         game.waitTicks(wait);
         var ports=new ArrayList<BlockPos>();
