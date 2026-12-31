@@ -22,6 +22,28 @@ import java.util.*;
 import static fr.guimex.redstoneengineering.gametest.WorkbenchGameTest.click;
 
 public final class RouteSelectionJourney implements FabricClientGameTest {
+    // Fabric conserve les inscriptions pendant toute la session de test.
+    private static volatile ServerTickEvents.@org.jspecify.annotations.Nullable EndTick observer;
+    static {
+        ServerTickEvents.END_SERVER_TICK.register(server->{
+            var current=observer;
+            if (current!=null) {
+                countTick(server.getTickCount());
+                current.onEndTick(server);
+            }
+        });
+    }
+
+    // Compter les appels du banc sur le thread serveur, avant la lecture du signal.
+    private static int lastTick=-1, calls;
+    private static void countTick(int tick) {
+        if (tick!=lastTick) {
+            lastTick=tick;
+            calls=0;
+        }
+        calls++;
+    }
+
     private static void menu(ClientGameTestContext game) {
         AutoDustScreenGameTest.setDisplay(game,1920,1080,3,"fr_fr");
         game.getInput().pressKey(InputConstants.KEY_F7);
@@ -60,6 +82,7 @@ public final class RouteSelectionJourney implements FabricClientGameTest {
                 menu(game);
                 server.runCommand("tp @a 0.5 220 19.5 180 38");
                 game.waitTicks(24);
+                var peak=new java.util.concurrent.atomic.AtomicInteger();
                 for (var mode:List.of(Mode.FAST,Mode.SHORT,Mode.COMPACT,Mode.ECONOMY,Mode.ORDERED,Mode.BALANCED)) {
                     var a=new BlockPos(-19,200,0);
                     var b=a.east(38);
@@ -77,7 +100,6 @@ public final class RouteSelectionJourney implements FabricClientGameTest {
                     boolean shorter=mode==Mode.SHORT || mode==Mode.COMPACT;
                     int expectedRT=shorter?3:2;
                     var observed=new java.util.concurrent.atomic.AtomicInteger(-1);
-                    var active=new java.util.concurrent.atomic.AtomicBoolean(true);
                     try {
                         server.runOnServer(s->{
                             var level=s.overworld();
@@ -100,12 +122,11 @@ public final class RouteSelectionJourney implements FabricClientGameTest {
                             var result=BuilderServer.run(s,request,preview.token());
                             if (!result.report().contains("appliqué")) throw new AssertionError(result.report());
                             int tick=s.getTickCount();
-                            var target=new java.lang.ref.WeakReference<>(s);
-                            ServerTickEvents.END_SERVER_TICK.register(current->{
-                                if (active.get() && current==target.get() && current.overworld().getBlockState(b)
+                            observer=current->{
+                                if (current==s && current.overworld().getBlockState(b)
                                         .getValue(RedstoneWireBlock.POWER)>0)
                                     observed.compareAndSet(-1,current.getTickCount()-tick);
-                            });
+                            };
                             level.setBlockAndUpdate(a.west(),Blocks.REDSTONE_BLOCK.defaultBlockState());
                         });
                         game.waitTicks(16);
@@ -113,15 +134,20 @@ public final class RouteSelectionJourney implements FabricClientGameTest {
                         if (observed.get()!=2*expectedRT) throw new AssertionError("Propagation "+mode+" GT="+observed.get());
                         game.takeScreenshot("route-after-"+mode);
                     } finally {
-                        active.set(false);
+                        observer=null;
                     }
-                    server.runOnServer(s->s.overworld().setBlockAndUpdate(a.west(),Blocks.AIR.defaultBlockState()));
+                    server.runOnServer(s->{
+                        System.out.println("ROUTE02B "+mode+" appels/tick="+calls);
+                        peak.accumulateAndGet(calls,Math::max);
+                        s.overworld().setBlockAndUpdate(a.west(),Blocks.AIR.defaultBlockState());
+                    });
                     game.waitTicks(12);
                     server.runOnServer(s->{
                         if (s.overworld().getBlockState(b).getValue(RedstoneWireBlock.POWER)!=0)
                             throw new AssertionError("Extinction "+mode);
                     });
                 }
+                if (peak.get()!=1) throw new AssertionError("Appels END_SERVER_TICK par tick = "+peak.get());
             } finally {
                 if (Permissions.selected()!=rights) Permissions.privateWorld(rights);
             }
