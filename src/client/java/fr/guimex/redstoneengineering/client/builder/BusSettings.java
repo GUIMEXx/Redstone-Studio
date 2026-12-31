@@ -387,7 +387,7 @@ final class BusSettings {
                     "In Area, aim at the block under the first wire. Set A at the start and B at the end."));
         if (advanced) p.live(()->capacity(a,b));
         p.primary(tr("Tracer le bus","Plan bus"),()->BuilderTools.planBus(p,0,false));
-        p.pair(tr("Empiler les fils","Stack wires"),()->{
+        p.pair(tr("Empiler les bits","Stack bits"),()->{
             resetPorts(); start=end=Layout.UP;pitch=2;stairs=true;mode=Mode.AUTO;BuilderTools.refresh(p);
         },branch!=null?tr("Copie · B + C","Copy · B + C"):tr("Sorties · ","Outputs · ")+(1+outlets.size()),()->{
             if(branch!=null){p.message(tr("Retire C pour répartir les bits.","Clear C to split bits."));return;}
@@ -469,7 +469,7 @@ final class BusSettings {
                 minOutput=minOutput%15+1;
                 BuilderTools.refresh(p);
             });
-            if (branch==null) p.toggle(tr("Synchroniser les fils","Sync wires"),sync,()->{sync=!sync;if (!sync && mode==Mode.SYNC) mode=Mode.AUTO;BuilderTools.refresh(p);});
+            if (branch==null) p.toggle(tr("Synchroniser les bits","Sync bits"),sync,()->{sync=!sync;if (!sync && mode==Mode.SYNC) mode=Mode.AUTO;BuilderTools.refresh(p);});
         }
         palette(p,style);
         p.button(tr("Copier le bloc visé","Pick targeted block"),()->{
