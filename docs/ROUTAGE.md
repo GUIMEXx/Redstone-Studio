@@ -52,9 +52,15 @@ Dans **Routage et bus → Bus → Réglages avancés**, activer **Pose par secti
 - Prévoir des rangées identiques, transversales ou verticales, avec création de supports. Tous les blocs du couloir et son voisinage doivent être libres et chargés. Le mod ne force aucun chargement. Laisser les entrées débranchées jusqu'au contrôle final.
 - Les passages imposés, matrices, ports personnalisés, matériaux à remplacer, copies et distributions relèvent du routeur général. Une zone exclue, un obstacle ou une décharge de secteur arrête le chantier avec ses coordonnées. Aucun détour automatique dans ce mode.
 - Vérifier les coordonnées, le nombre de blocs, la puissance et le délai avant de confirmer. Le chantier continue si le panneau est fermé. Le retrouver dans **Routage et bus**. Ajuster le plafond à 16, 32, 64 ou 128 blocs par tick. La pause suspend aussi le calcul.
-- Arrêter annule la suite de la pose. Fermer le bilan et utiliser **Annuler** pour retirer la dernière section, même incomplète. Répéter pour remonter le trajet. Un conflit peut empêcher une restauration. L'historique des 12 dernières opérations est celui de la session. Terminer ou restaurer avant de quitter le monde.
+- Arrêter annule la suite de la pose. Fermer le bilan et utiliser **Annuler** pour retirer la dernière section, même incomplète. Répéter pour remonter le trajet. Un conflit peut empêcher une restauration. L'historique des 12 dernières opérations est celui de la session. Pour reprendre après fermeture, mettre en pause au lieu d’arrêter.
 
 Le serveur calcule un profil électrique complet commun à toutes les voies sur la base d'une entrée de puissance 15. Il utilise les positions absolues des répéteurs, y compris les renforcements de sortie. Les sections de 32 positions couvrent deux périodes ordinaires de régénération, sans remise à zéro du signal. Le maximum est de 384 positions sur 32 bits, soit 12 288 cellules. Chaque section contient au plus 1 024 cellules et 2 048 changements. Le contrôle initial et la relecture finale traitent au plus 128 cellules par tick. La cible de 3 ms par tranche est coopérative. La dernière opération Minecraft et l'enregistrement de l'historique peuvent dépasser cette cible.
+
+### Retrouver un chantier
+
+Le chantier en cours est enregistré avec le monde, par joueur et dimension. Après réouverture, charger le couloir et ouvrir **Routage et bus**. Choisir **Vérifier avant reprise**, puis confirmer. Pour revenir au terrain vide, choisir **Vérifier avant retrait** et confirmer le nombre de blocs. L’option **Oublier la reprise et garder les blocs** abandonne le journal sans retirer de blocs.
+
+Les chantiers par sections partent exclusivement de blocs d’air. Le journal conserve les paramètres, la vitesse et le nombre de blocs posés. Il est remplacé atomiquement et supprimé quand le chantier est terminé. Une panne peut laisser la sauvegarde Minecraft et le journal à des étapes différentes. En cas de divergence, le chantier s’arrête sans écraser les blocs. Examiner les coordonnées indiquées avant de recommencer. Une sauvegarde de chantier ne remplace pas une copie de sécurité du monde.
 
 ## Vérification
 

@@ -1,0 +1,94 @@
+package fr.guimex.redstoneengineering.builder;
+
+import com.google.gson.*;
+import com.google.gson.stream.*;
+import fr.guimex.redstoneengineering.builder.BuilderServer.*;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.util.*;
+import java.util.zip.CRC32;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.item.DyeColor;
+import net.minecraft.world.level.storage.LevelResource;
+
+/** Le chantier ne remplace que de l'air. L'ordre des paires est déterministe. */
+final class BusJournal {
+    static final Gson JSON=new GsonBuilder().registerTypeAdapter(BlockPos.class,new TypeAdapter<BlockPos>() {
+        @Override public void write(JsonWriter out,BlockPos pos) throws IOException { out.value(pos.asLong()); }
+        @Override public BlockPos read(JsonReader in) throws IOException { return BlockPos.of(in.nextLong()); }
+    }.nullSafe()).create();
+
+    record Route(BlockPos a,BlockPos b,Options options,boolean french) {
+        Route(Request r) { this(r.a(),r.b(),r.options(),r.french()); }
+        Request request(ServerPlayer player) {
+            return new Request(player.getUUID(),player.level().dimension(),a,b,Tool.BUS,Direction.EAST,1,false,
+                    DyeColor.BLUE,options.bus().width(),french,null,null,"",options);
+        }
+    }
+
+    record Entry(int format,String scope,Route route,int writes,int speed) {}
+    private final String scope;
+    private final Path file;
+
+    BusJournal(ServerPlayer player) {
+        scope=player.getUUID()+"|"+player.level().dimension().identifier();
+        file=path(player,"work");
+    }
+
+    static Path path(ServerPlayer player,String kind) {
+        var scope=player.getUUID()+"|"+player.level().dimension().identifier();
+        var id=UUID.nameUUIDFromBytes(scope.getBytes(StandardCharsets.UTF_8));
+        return player.level().getServer().getWorldPath(LevelResource.ROOT).resolve("re-bus-"+kind+"-"+id+".json");
+    }
+
+    static String encode(Object value) {
+        String data=JSON.toJson(value);
+        var crc=new CRC32();
+        crc.update(data.getBytes(StandardCharsets.UTF_8));
+        return crc.getValue()+"\n"+data;
+    }
+
+    static <T> T decode(String text,Class<T> type) throws IOException {
+        int at=text.indexOf('\n');
+        if (at<1) throw new IOException("header");
+        String data=text.substring(at+1);
+        var crc=new CRC32();
+        crc.update(data.getBytes(StandardCharsets.UTF_8));
+        if (!Long.toString(crc.getValue()).equals(text.substring(0,at))) throw new IOException("checksum");
+        return Objects.requireNonNull(JSON.fromJson(data,type));
+    }
+
+    static void atomic(Path file,String text) throws IOException {
+        var tmp=Files.createTempFile(file.getParent(),"re-bus-",".tmp");
+        try {
+            Files.writeString(tmp,text,StandardOpenOption.TRUNCATE_EXISTING,StandardOpenOption.SYNC);
+            Files.move(tmp,file,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+        } finally { Files.deleteIfExists(tmp); }
+    }
+
+    Entry load() throws IOException {
+        if (Files.notExists(file)) return null;
+        if (Files.isSymbolicLink(file) || Files.size(file)>65536) throw new IOException("size");
+        var entry=decode(Files.readString(file),Entry.class);
+        if (entry.format!=1 || !scope.equals(entry.scope) || entry.writes<0 || (entry.writes&1)!=0
+                || !Set.of(16,32,64,128).contains(entry.speed)) throw new IOException("invalid");
+        return entry;
+    }
+
+    boolean save(Request r,int writes,int speed) {
+        try {
+            var text=encode(new Entry(1,scope,new Route(r),writes,speed));
+            if (text.getBytes(StandardCharsets.UTF_8).length>65536) return false;
+            atomic(file,text);
+            return true;
+        } catch (IOException | RuntimeException error) { return false; }
+    }
+
+    boolean clear() {
+        try { Files.deleteIfExists(file); return true; }
+        catch (IOException | SecurityException error) { return false; }
+    }
+}

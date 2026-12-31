@@ -381,6 +381,9 @@ public final class BuilderTools {
         var job=ProgressiveBus.status();
         if (job==null) return "";
         String phase=switch(job.phase()) {
+            case RECOVER -> tr("Chantier sauvegardé","Saved build");
+            case RESTORE_READY -> tr("Vérifié","Checked");
+            case RESTORE -> tr("Restauration","Restoring");
             case PLAN -> tr("Calcul","Planning");
             case READY -> tr("Prêt","Ready");
             case BUILD -> tr("Pose","Building");
@@ -402,7 +405,16 @@ public final class BuilderTools {
             p.button(tr("Fermer le bilan","Close summary"),()->command(id,Action.CLOSE));
             return;
         }
-        if (job.phase()==ProgressiveBus.Phase.READY) {
+        if (job.phase()==ProgressiveBus.Phase.RECOVER) {
+            p.primary(tr("Vérifier avant reprise","Check before resuming"),()->command(id,Action.CHECK));
+            if (job.writes()>0) p.button(tr("Vérifier avant retrait","Check before removal"),()->command(id,Action.REVIEW_RESTORE));
+            p.button(tr("Oublier la reprise et garder les blocs","Forget progress and keep blocks"),()->command(id,Action.CANCEL));
+            return;
+        }
+        if (job.phase()==ProgressiveBus.Phase.RESTORE_READY) {
+            p.text(tr("Remettre de l’air à la place des blocs posés ?","Replace the placed blocks with air?"));
+            p.primary(tr("Retirer ces blocs","Remove these blocks"),()->command(id,Action.RESTORE));
+        } else if (job.phase()==ProgressiveBus.Phase.READY) {
             p.text(tr("Zone libre · sortie prévue ","Clear area · predicted output ")+job.power()
                     +tr(" pour une entrée de 15. Restauration par section."," for input 15. Undo by section."));
             p.primary(tr("Confirmer la construction","Confirm construction"),()->command(id,Action.CONFIRM));

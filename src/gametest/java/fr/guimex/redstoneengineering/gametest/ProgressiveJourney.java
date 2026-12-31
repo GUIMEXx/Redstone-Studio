@@ -47,13 +47,13 @@ public final class ProgressiveJourney implements FabricClientGameTest {
 
     private static Status stage() { return Objects.requireNonNull(ProgressiveBus.status()); }
 
-    private static void waitPhase(ClientGameTestContext game,Phase target) {
+    static void waitPhase(ClientGameTestContext game,Phase target) {
         game.waitFor(_->stage().phase()==target || !stage().active(),1100);
         System.out.println("R06 "+stage());
         check(stage().phase()==target,stage().toString());
     }
 
-    private static void prepare(ClientGameTestContext game,TestServerContext server) {
+    static void prepare(ClientGameTestContext game,TestServerContext server) {
         server.runOnServer(s->{
             var result=BuilderServer.run(s,request(s,Tool.BUS),0);
             check(stage().phase()==Phase.PLAN,result.report());
@@ -117,7 +117,9 @@ public final class ProgressiveJourney implements FabricClientGameTest {
         });
     }
 
-    private static void power(ClientGameTestContext game,TestServerContext server) {
+    static void clearObserver() { observer=null; }
+
+    static void power(ClientGameTestContext game,TestServerContext server) {
         int[] rise=new int[32];
         server.runOnServer(s->{
             var level=s.overworld();

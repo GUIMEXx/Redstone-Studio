@@ -221,6 +221,11 @@ public final class BuilderServer {
         ServerEntityLevelChangeEvents.AFTER_PLAYER_CHANGE_LEVEL.register((_, _, _) -> reset());
         ServerTickEvents.END_SERVER_TICK.register(server -> {
             updateLabAccess(server);
+            if (labGrant!=null && labGrant.server==server && Permissions.allowed(Right.MEASURE)
+                    && Permissions.allowed(Right.BULK)) {
+                var current=server.getPlayerList().getPlayer(Objects.requireNonNull(labGrant.owner));
+                if (current!=null && ProgressiveBus.needsCheck(current)) ProgressiveBus.discover(current,++serial);
+            }
             ProgressiveBus.tick(server);
             if (preset != null && !allowed(server, presetOwner, preset)) stopPreset();
         });
