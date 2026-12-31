@@ -32,10 +32,17 @@ final class BusSettings {
     private final HashMap<Integer,BlockPos> pinsA=new HashMap<>(),pinsB=new HashMap<>();
     private boolean reverse;
     private int port;
-    void resetPorts() { pinsA.clear(); pinsB.clear(); reverse=false; port=0; }
+    void resetPorts() { pinsA.clear(); pinsB.clear(); endPitch=0; reverse=false; port=0; }
     fr.guimex.redstoneengineering.builder.BuilderServer.Pins pins() {
         return new fr.guimex.redstoneengineering.builder.BuilderServer.Pins(pinsA,pinsB,reverse);
     }
+    fr.guimex.redstoneengineering.builder.BuilderServer.Pins outputPins(BlockPos a,BlockPos b,Config cfg) {
+        if (endPitch==0 || b==null || a==null || !progressive() || branch!=null || end==Layout.MATRIX) return pins();
+        var ports=new HashMap<>(BusPlanner.spacedOutput(a,b,cfg,endPitch));
+        ports.putAll(pinsB);
+        return new fr.guimex.redstoneengineering.builder.BuilderServer.Pins(pinsA,ports,reverse);
+    }
+
     private void pin(Panel p,HashMap<Integer,BlockPos> pins) {
         var pos=aim();
         if (pos==null) { p.message(tr("Vise un fil ou un support.","Aim at a wire or support.")); return; }
@@ -335,15 +342,16 @@ final class BusSettings {
         String cap=tr("Limite · 32 fils et 8 192 cases","Limit · 32 lines and 8,192 cells");
         if (a==null || b==null || branch!=null || !outlets.isEmpty()) return cap;
         int n=BusPlanner.parallelWidth(a,b);
-        if (width>n) return tr("Grand bus · ligne droite libre, 384 positions maximum, pose par sections.",
-                "Large bus · clear straight line, up to 384 positions, built in sections.");
+        if (width>n) return tr("Grand bus · pose par sections, 12 288 cases au maximum.",
+                "Large bus · built in sections, up to 12,288 cells.");
         if (n==LIMIT) return cap;
         return cap+tr(" · En parallèle ≈ "," · Parallel estimate ≈ ")+n+" bits";
     }
 
     private String copyText="";
     private boolean independent,progressive;
-    boolean progressive() { return progressive && branch==null && outlets.isEmpty(); }
+    private int endPitch;
+    boolean progressive() { return progressive && outlets.isEmpty(); }
 
     private void clearCopy() { branch=null;copyText="";independent=false; }
 
@@ -413,13 +421,16 @@ final class BusSettings {
         p.pair("A · "+axis(start),()->{start=next(start);BuilderTools.refresh(p);},
                 "B · "+axis(end),()->{end=next(end);BuilderTools.refresh(p);});
         if (advanced) {
-            if (branch==null && outlets.isEmpty() && via==null) {
+            if (outlets.isEmpty()) {
                 if (a!=null && b!=null && width>BusPlanner.parallelWidth(a,b))
                     p.text(tr("Pose par sections automatique","Automatic section building"));
-                else p.toggle(tr("Pose par sections · ligne droite libre","Build in sections · clear straight line"),
+                else p.toggle(tr("Pose par sections","Build in sections"),
                         progressive,()->{progressive=!progressive;BuilderTools.refresh(p);});
             }
             if (width>1 && outlets.isEmpty() && branch==null && via==null) {
+                if (end!=Layout.MATRIX && (progressive || a!=null && b!=null && width>BusPlanner.parallelWidth(a,b)))
+                    p.button(tr("Pas en B · ","Spacing at B · ")+(endPitch==0?tr("comme A","same as A"):endPitch),
+                            ()->{endPitch=endPitch==16?0:Math.max(2,endPitch+1);progressive=true;BuilderTools.refresh(p);});
                 p.toggle(tr("Inverser l’ordre en B","Reverse order at B"),reverse,()->{ reverse=!reverse; BuilderTools.refresh(p); });
                 p.pair(tr("Port · ","Port · ")+port,()->{ port=(port+1)%width; p.refresh(); },
                         tr("Réinitialiser les extrémités","Reset endpoints"),()->{resetPorts(); BuilderTools.refresh(p);});

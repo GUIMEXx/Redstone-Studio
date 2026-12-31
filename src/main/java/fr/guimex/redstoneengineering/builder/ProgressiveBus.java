@@ -18,7 +18,7 @@ public final class ProgressiveBus {
     public enum Action { CHECK, REVIEW_RESTORE, RESTORE, CONFIRM, PAUSE, RESUME, SPEED, CANCEL, CLOSE }
     public record Status(long id,Phase phase,boolean paused,int speed,int checked,int cells,int sections,
                          int completed,int writes,int delay,int power,int ticks,long nanos,long peakNanos,
-                         long planningNanos,long planningPeak,int maxWrites,String route,String message) {
+                         long planningNanos,long planningPeak,int maxWrites,long workerNanos,long workerPeak,String route,String message) {
         public boolean active() { return phase!=Phase.DONE && phase!=Phase.STOPPED; }
     }
 
@@ -42,9 +42,14 @@ public final class ProgressiveBus {
             var entry=new BusJournal(player).load();
             if (entry==null) return;
             var r=entry.route().request(player);
-            if (!supported(r) || entry.writes()>2*BusPlanner.minimumCells(r.a(),r.b())*r.options().bus().width())
+            if (!canPlan(r) || entry.writes()>2*SectionRoute.LIMIT || entry.obstacles()!=null && entry.obstacles().size()>8)
                 throw new IllegalArgumentException();
             var resumed=new ProgressiveBus(player,r,id);
+            if (entry.obstacles()!=null) resumed.obstacles.addAll(entry.obstacles());
+            resumed.signature=entry.signature();
+            if (resumed.signature!=0) resumed.search=new SectionRoute(r.a(),r.b(),r.options(),resumed.obstacles);
+            resumed.journal.geometry(resumed.obstacles,resumed.signature);
+            if (resumed.search==null && entry.writes()>2*resumed.cells) throw new IllegalArgumentException();
             resumed.phase=Phase.RECOVER;
             resumed.writes=entry.writes();
             resumed.speed=entry.speed();
@@ -52,14 +57,20 @@ public final class ProgressiveBus {
             resumed.publish();
             job=resumed;
         } catch (java.io.IOException | RuntimeException error) {
-            status=new Status(id,Phase.STOPPED,false,64,0,0,0,0,0,0,0,0,0,0,0,0,0,"",
+            status=new Status(id,Phase.STOPPED,false,64,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,"",
                     "Sauvegarde illisible. / Cannot read saved build.");
         }
     }
 
     static boolean required(Request r) {
         var cfg=r.options().bus();
-        return !cfg.audit() && (r.options().progressive() || BusPlanner.minimumCells(r.a(),r.b())*cfg.width()>BusPlanner.MAX_CELLS);
+        var via=r.options().via();
+        long length=via==null?BusPlanner.minimumCells(r.a(),r.b()):
+                BusPlanner.minimumCells(r.a(),via)+BusPlanner.minimumCells(via,r.b())-1;
+        long cells=length*cfg.width();
+        if (cfg.branch()!=null) cells+=BusPlanner.minimumCells(r.a(),cfg.branch())*
+                (cfg.copy().bits().isEmpty()?cfg.width():cfg.copy().bits().size());
+        return !cfg.audit() && !cfg.split() && (r.options().progressive() || cells>BusPlanner.MAX_CELLS);
     }
 
     static boolean supported(Request r) {
@@ -80,9 +91,26 @@ public final class ProgressiveBus {
         };
     }
 
+    static boolean canPlan(Request r) {
+        var o=r.options();
+        var c=o.bus();
+        if (!c.valid() || c.audit() || c.split() || !c.supports() || c.replace()!=null || r.second()!=null
+                || Objects.equals(r.a(),r.b()) || c.mode()==BusPlanner.Mode.MANUAL && o.via()==null
+                || !o.pins().equals(Pins.EMPTY) && (o.via()!=null || c.branch()!=null)
+                || o.pins().a().size()>c.width() || o.pins().b().size()>c.width()) return false;
+        for(var entry:o.pins().a().entrySet()) if (entry.getKey()<0 || entry.getKey()>=c.width()
+                || BusPlanner.minimumCells(r.a(),entry.getValue())>512) return false;
+        for(var entry:o.pins().b().entrySet()) if (entry.getKey()<0 || entry.getKey()>=c.width()
+                || BusPlanner.minimumCells(r.b(),entry.getValue())>512) return false;
+        long minimum=BusPlanner.minimumCells(r.a(),r.b());
+        return minimum<=1024 && minimum*c.width()<=SectionRoute.LIMIT &&
+                (o.via()==null || BusPlanner.minimumCells(r.a(),o.via())<=1024 && BusPlanner.minimumCells(o.via(),r.b())<=1024)
+                && (c.branch()==null || BusPlanner.minimumCells(r.a(),c.branch())<=1024);
+    }
+
     static Result start(ServerPlayer player,Request r,long id) {
-        if (!supported(r)) return new Result(0,r.tr("Grand bus · prévois une ligne droite horizontale dans le vide, supports activés, mêmes axes, 384 positions maximum.",
-                "Large bus · use a straight horizontal line in air, supports enabled, matching axes, up to 384 positions."));
+        if (!canPlan(r)) return new Result(0,r.tr("Vérifie les supports, les ports et la longueur du trajet.",
+                "Check supports, ports and route length."));
         try {
             if (new BusJournal(player).load()!=null) return new Result(0,r.tr("Un chantier est sauvegardé.","A saved build exists."));
         } catch (java.io.IOException | RuntimeException ex) {
@@ -160,11 +188,17 @@ public final class ProgressiveBus {
     private final BusPlanner.Config config;
     private final long id;
     private long revision;
-    private final String route;
+    private String route;
+    private SectionRoute search;
+    private SectionRoute.Shape shape;
+    private long signature;
+    private int span;
+    private final List<BlockPos> obstacles=new ArrayList<>();
     private final BusJournal journal;
     private int saved=-1;
     private boolean restoring;
-    private final int length,width,cells,sections;
+    private final int length,width;
+    private int cells,sections;
     private final Direction side,forward;
     private final Map<BlockPos,BlockState> placed=new HashMap<>();
     private Map<BlockPos,BlockState> guard=new HashMap<>();
@@ -174,7 +208,7 @@ public final class ProgressiveBus {
     private boolean paused,memoryOnly;
     private String message="";
     private int speed=64,checked,completed,writes,ticks,maxWrites;
-    private long nanos,peak,planning,planningPeak;
+    private long nanos,peak,planning,planningPeak,workerNanos,workerPeak;
 
     private ProgressiveBus(ServerPlayer player,Request r,long id) {
         this.player=player;
@@ -186,6 +220,8 @@ public final class ProgressiveBus {
         length=(int)BusPlanner.minimumCells(r.a(),r.b());
         width=config.width();
         cells=width*length;
+        span=COLUMNS*width;
+        if (!supported(r)) search=new SectionRoute(r.a(),r.b(),r.options(),obstacles);
         sections=(length+COLUMNS-1)/COLUMNS;
         route=width+" bits · A "+r.a().toShortString()+" → B "+r.b().toShortString()+" · "+(2*cells)+r.tr(" blocs"," blocks");
         side=BusPlanner.right(r.a(),r.b());
@@ -199,8 +235,8 @@ public final class ProgressiveBus {
 
     private void publish() {
         status=new Status(id,phase,paused,speed,checked,cells,sections,completed,writes,
-                pattern==null?0:pattern.ticks(),pattern==null?0:pattern.outputPower(15),
-                ticks,nanos,peak,planning,planningPeak,maxWrites,route,message+(memoryOnly?
+                shape!=null?shape.delay():pattern==null?0:pattern.ticks(),shape!=null?shape.power():pattern==null?0:pattern.outputPower(15),
+                ticks,nanos,peak,planning,planningPeak,maxWrites,workerNanos,workerPeak,route,message+(memoryOnly?
                 request.tr(" · sauvegarde en mémoire seulement"," · in-memory backup only"):""));
     }
 
@@ -221,7 +257,27 @@ public final class ProgressiveBus {
         long start=System.nanoTime();
         boolean plan=phase==Phase.PLAN;
         int before=writes;
-        if (pattern==null && !timing()) stop(request.tr("Puissance inaccessible","Output power unreachable"));
+        if (search!=null && shape==null) {
+            var result=search.poll();
+            if (result==null) { measure(start,plan,before); return; }
+            workerNanos+=search.nanos();
+            workerPeak=Math.max(workerPeak,search.peak());
+            search=null;
+            if (!result.error().isEmpty() || saved>=0 && (saved>2*result.cells().size() || signature!=result.signature())) {
+                stop(result.error().equals("budget")?request.tr("Limite de calcul atteinte.","Search limit reached."):
+                        request.tr("Trajet non vérifié. Essaie un autre passage.","Route not verified. Try another waypoint."));
+                measure(start,plan,before);
+                return;
+            }
+            shape=result;
+            signature=result.signature();
+            journal.geometry(obstacles,signature);
+            cells=shape.cells().size();
+            span=Math.max(COLUMNS*width,((cells+191)/192)*16);
+            sections=(cells+span-1)/span;
+            route=width+" bits · A "+request.a().toShortString()+" → B "+request.b().toShortString()+" · "+2*cells+request.tr(" blocs"," blocks");
+        }
+        if (shape==null && pattern==null && !timing()) stop(request.tr("Puissance inaccessible","Output power unreachable"));
         for(int i=0;job==this && i<CHECKS && Math.abs(writes-before)<speed && System.nanoTime()-start<SLICE_NS;i++) {
             if (phase==Phase.RESTORE) {
                 if (!removeLast()) break;
@@ -231,20 +287,26 @@ public final class ProgressiveBus {
                 if (!recoverPair(placed.size()/2)) break;
                 continue;
             }
-            int column=checked/width;
-            int bit=checked%width;
-            var p=BusPlanner.port(request.a(),config.start(),bit,config,side).relative(Objects.requireNonNull(forward),column);
+            var p=position(checked);
             var issue=check(p);
             if (issue!=null) {
+                if (plan && saved<0 && obstacles.size()<8 && BusWorld.available(player,issue) && !obstacles.contains(issue)) {
+                    obstacles.add(issue);
+                    search=new SectionRoute(request.a(),request.b(),request.options(),obstacles);
+                    shape=null;
+                    checked=0;
+                    message=request.tr("Détour · ","Detour · ")+issue.toShortString();
+                    break;
+                }
                 stop(request.tr("Obstacle, modification ou zone inaccessible · ","Obstacle, change or unavailable area · ")+issue.toShortString());
                 break;
             }
-            if (phase==Phase.BUILD && !place(p,bit,column)) {
+            if (phase==Phase.BUILD && !place(p)) {
                 stop(request.tr("Pose refusée · ","Placement refused · ")+p.toShortString());
                 break;
             }
             checked++;
-            if (phase==Phase.BUILD && (checked==cells || checked%(COLUMNS*width)==0)) {
+            if (phase==Phase.BUILD && (checked==cells || checked%span==0)) {
                 remember();
                 completed++;
                 if (checked==cells) { phase=Phase.VERIFY; checked=0; }
@@ -252,7 +314,7 @@ public final class ProgressiveBus {
             }
             if (checked==(restoring?saved/2:cells)) {
                 if (plan) {
-                    completed=(writes/2)/(COLUMNS*width);
+                    completed=(writes/2)/span;
                     phase=restoring?Phase.RESTORE_READY:Phase.READY;
                 } else complete();
                 break;
@@ -262,6 +324,10 @@ public final class ProgressiveBus {
             if (journal.save(request,writes,speed)) saved=writes;
             else stop(request.tr("Sauvegarde impossible.","Cannot save progress."));
         }
+        measure(start,plan,before);
+    }
+
+    private void measure(long start,boolean plan,int before) {
         long elapsed=System.nanoTime()-start;
         ticks++;
         nanos+=elapsed;
@@ -277,17 +343,18 @@ public final class ProgressiveBus {
     }
 
     private @NonNull BlockPos position(int index) {
+        if (shape!=null) return Objects.requireNonNull(shape.cells().get(index).pos());
         return BusPlanner.port(request.a(),config.start(),index%width,config,side)
                 .relative(Objects.requireNonNull(forward),index/width);
     }
 
     private boolean recoverPair(int index) {
         var p=position(index);
-        var base=BusWorld.block(config.finish(index%width));
+        var base=support(index);
         if (BusWorld.available(player,p) && player.level().getBlockState(p.below())==base) {
             var state=player.level().getBlockState(p);
-            int i=index/width;
-            if (pattern.delays().containsKey(i)?state==BusWorld.relay(pattern,i):
+            var expected=signal(index);
+            if (expected.is(Blocks.REPEATER)?state==expected:
                     state.is(Blocks.REDSTONE_WIRE) && state.getValue(net.minecraft.world.level.block.RedstoneWireBlock.POWER)==0) {
                 placed.put(p.below(),base);
                 placed.put(p,state);
@@ -306,10 +373,7 @@ public final class ProgressiveBus {
             return false;
         }
         if (--checked==0) { complete(); return false; }
-        if (checked>=width) {
-            var prev=position(checked-width);
-            placed.replace(prev,player.level().getBlockState(prev));
-        }
+        refreshDust(pos);
         return true;
     }
 
@@ -345,18 +409,35 @@ public final class ProgressiveBus {
         return true;
     }
 
-    private boolean place(@NonNull BlockPos p,int bit,int column) {
-        if (!put(p.below(),BusWorld.block(config.finish(bit)))) return false;
-        var state=pattern.delays().containsKey(column)?BusWorld.relay(pattern,column):Blocks.REDSTONE_WIRE.defaultBlockState();
-        if (!put(p,Objects.requireNonNull(state))) return false;
-        // La poudre précédente vient éventuellement de changer de forme.
-        if (column>0) {
-            var previous=p.relative(forward.getOpposite());
-            var now=player.level().getBlockState(previous);
-            placed.put(previous,now);
-            guard.replace(previous,now);
-        }
+    private @NonNull BlockState support(int index) {
+        if (shape==null) return BusWorld.block(config.finish(index%width));
+        var cell=shape.cells().get(index);
+        var finish=config.finish(cell.bit());
+        return cell.line().needsGlass(cell.index())?Blocks.STAINED_GLASS.pick(finish.color()).defaultBlockState():BusWorld.block(finish);
+    }
+
+    private @NonNull BlockState signal(int index) {
+        var line=shape==null?pattern:shape.cells().get(index).line();
+        int i=shape==null?index/width:shape.cells().get(index).index();
+        return line.delays().containsKey(i)?BusWorld.relay(line,i):Blocks.REDSTONE_WIRE.defaultBlockState();
+    }
+
+    private boolean place(@NonNull BlockPos p) {
+        if (!put(p.below(),support(checked)) || !put(p,signal(checked))) return false;
+        refreshDust(p);
         return true;
+    }
+
+    private void refreshDust(BlockPos pos) {
+        for(var direction:Direction.Plane.HORIZONTAL) for(int y=-1;y<=1;y++) {
+            var n=pos.relative(Objects.requireNonNull(direction)).above(y);
+            var expected=placed.get(n);
+            if (expected==null || !expected.is(Blocks.REDSTONE_WIRE)) continue;
+            var now=player.level().getBlockState(n);
+            if (!now.is(Blocks.REDSTONE_WIRE) || now.getValue(net.minecraft.world.level.block.RedstoneWireBlock.POWER)!=0) continue;
+            placed.put(n,now);
+            guard.replace(n,now);
+        }
     }
 
     private boolean put(@NonNull BlockPos pos,@NonNull BlockState state) {

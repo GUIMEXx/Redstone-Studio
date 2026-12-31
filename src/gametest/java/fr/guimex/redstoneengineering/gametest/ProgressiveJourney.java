@@ -120,6 +120,10 @@ public final class ProgressiveJourney implements FabricClientGameTest {
     static void clearObserver() { observer=null; }
 
     static void power(ClientGameTestContext game,TestServerContext server) {
+        power(game,server,A,B);
+    }
+
+    static void power(ClientGameTestContext game,TestServerContext server,@NonNull BlockPos a,@NonNull BlockPos b) {
         int[] rise=new int[32];
         server.runOnServer(s->{
             var level=s.overworld();
@@ -127,28 +131,28 @@ public final class ProgressiveJourney implements FabricClientGameTest {
             observer=current->{
                 if (current!=s) return;
                 for(int bit=0;bit<32;bit++) if (rise[bit]==0 &&
-                        level.getBlockState(B.above(bit*2)).getValue(RedstoneWireBlock.POWER)>0)
+                        level.getBlockState(b.above(bit*2)).getValue(RedstoneWireBlock.POWER)>0)
                     rise[bit]=s.getTickCount()-start;
             };
             for(int bit=0;bit<32;bit++) {
-                check(level.getBlockState(A.above(bit*2).east(32).below()).is(bit==5?Blocks.CONCRETE.pick(DyeColor.YELLOW):Blocks.WOOL.pick(DyeColor.BLUE)),"Matériau");
-                level.setBlockAndUpdate(A.above(bit*2).west(),Blocks.REDSTONE_BLOCK.defaultBlockState());
+                check(level.getBlockState(a.above(bit*2).east(32).below()).is(bit==5?Blocks.CONCRETE.pick(DyeColor.YELLOW):Blocks.WOOL.pick(DyeColor.BLUE)),"Matériau");
+                level.setBlockAndUpdate(a.above(bit*2).west(),Blocks.REDSTONE_BLOCK.defaultBlockState());
             }
         });
         game.waitTicks(2*stage().delay()+8);
         server.runOnServer(s->{
             observer=null;
             var level=s.overworld();
-            System.out.println("R06 RISE "+Arrays.toString(rise)+" power="+level.getBlockState(B).getValue(RedstoneWireBlock.POWER));
+            System.out.println("R06 RISE "+Arrays.toString(rise)+" power="+level.getBlockState(b).getValue(RedstoneWireBlock.POWER));
             for(int bit=0;bit<32;bit++) {
                 check(rise[bit]==2*stage().delay(),"Délai "+bit);
-                check(level.getBlockState(B.above(bit*2)).getValue(RedstoneWireBlock.POWER)==stage().power(),"Puissance "+bit);
-                if (bit!=5) level.setBlockAndUpdate(A.above(bit*2).west(),Blocks.AIR.defaultBlockState());
+                check(level.getBlockState(b.above(bit*2)).getValue(RedstoneWireBlock.POWER)==stage().power(),"Puissance "+bit);
+                if (bit!=5) level.setBlockAndUpdate(a.above(bit*2).west(),Blocks.AIR.defaultBlockState());
             }
         });
         game.waitTicks(2*stage().delay()+8);
         server.runOnServer(s->{
-            for(int bit=0;bit<32;bit++) check((s.overworld().getBlockState(B.above(bit*2))
+            for(int bit=0;bit<32;bit++) check((s.overworld().getBlockState(b.above(bit*2))
                     .getValue(RedstoneWireBlock.POWER)>0)==(bit==5),"Mélange "+bit);
             System.out.println("R06 BIT 5 OK");
         });

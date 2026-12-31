@@ -17,6 +17,14 @@ public final class BusPlanner {
         return 1+Math.max(horizontal,Math.abs((long)a.getY()-b.getY()));
     }
 
+    public static Map<Integer,BlockPos> spacedOutput(BlockPos a,BlockPos b,Config config,int pitch) {
+        if (pitch<2 || pitch>16 || config.end()==Layout.MATRIX) return Map.of();
+        var axis=config.end()==Layout.RIGHT?right(a,b):Direction.valueOf(Objects.requireNonNull(config.end().name()));
+        var ports=new HashMap<Integer,BlockPos>();
+        for(int i=0;i<config.width();i++) ports.put(i,b.relative(Objects.requireNonNull(axis),pitch*i));
+        return Map.copyOf(ports);
+    }
+
     public static int parallelWidth(BlockPos a,BlockPos b) {
         return (int)Math.min(MAX_BITS,MAX_CELLS/minimumCells(a,b));
     }
@@ -120,6 +128,7 @@ public final class BusPlanner {
     }
 
     interface Space {
+        default int capacity() { return MAX_CELLS; }
         // -1 interdit, 0 support existant, 1 support à créer, 2 remplacement autorisé.
         int cost(BlockPos pos,int bit);
         boolean clear(BlockPos pos);
@@ -205,6 +214,7 @@ public final class BusPlanner {
     private final Map<BlockPos,Integer> lanes=new HashMap<>();
     private final Set<BlockPos> access=new HashSet<>();
     private final boolean zFirst,flat;
+    private final int capacity;
     private int budget=65000, cells, priorityBit=-1;
     private static final Direction[] X={Direction.EAST,Direction.WEST,Direction.NORTH,Direction.SOUTH};
     private static final Direction[] Z={Direction.NORTH,Direction.SOUTH,Direction.EAST,Direction.WEST};
@@ -223,6 +233,7 @@ public final class BusPlanner {
         this.flat=flat;
         this.config=config;
         this.space=space;
+        capacity=Math.min(SectionRoute.LIMIT,space.capacity());
         this.zFirst=zFirst;
     }
 
@@ -271,7 +282,7 @@ public final class BusPlanner {
             int run=delta.getX()*main.getStepX()+delta.getZ()*main.getStepZ();
             int shift=delta.getX()*side.getStepX()+delta.getZ()*side.getStepZ();
             if (start.getY()!=end.getY() || run<2*rise+6 || config.finish(bit).material==Material.GLASS
-                    || (long)cellsNeeded+run+Math.abs(shift)+1>MAX_CELLS) return fail(bit,"path");
+                    || (long)cellsNeeded+run+Math.abs(shift)+1>capacity) return fail(bit,"path");
             var path=new ArrayList<BlockPos>();
             for (int i=0;i<=run;i++) {
                 int h=Math.max(0,Math.min(rise,Math.min(i,run-i)-1));
@@ -414,7 +425,7 @@ public final class BusPlanner {
         int rise=Math.abs(b.getY()-a.getY());
         if (config.valid() && config.width>1 && config.stairs && config.branch==null && via==null
                 && config.start==config.end && (config.start==Layout.UP || config.start==Layout.DOWN)
-                && Math.min(dx,dz)<=1 && rise>0 && Math.max(dx,dz)>=rise+2 && (long)(dx+dz+1)*config.width<=MAX_CELLS
+                && Math.min(dx,dz)<=1 && rise>0 && Math.max(dx,dz)>=rise+2 && (long)(dx+dz+1)*config.width<=capacity
                 && (config.mode==Mode.AUTO || config.mode==Mode.COMPACT || config.mode==Mode.SYNC)) {
             var side=right(a,b);
             for (var dir:List.of(side,side.getOpposite())) {
@@ -476,7 +487,7 @@ public final class BusPlanner {
     // Deux groupes contournent un obstacle puis retrouvent leur ordre.
     private Plan bypass(BlockPos a,BlockPos b) {
         int run=a.distManhattan(Objects.requireNonNull(b));
-        if (run<8 || (long)(run+1)*config.width>MAX_CELLS) return null;
+        if (run<8 || (long)(run+1)*config.width>capacity) return null;
         var side=right(a,b);
         var forward=side.getCounterClockWise();
         for (int shift=0;shift<=Math.min(12,config.width*config.pitch);shift++) {
@@ -596,7 +607,7 @@ public final class BusPlanner {
         int run=a.distManhattan(Objects.requireNonNull(b));
         int pitch=config.pitch;
         int offset=3+(config.count(0)-1)*pitch;
-        if (run<offset+3 || (long)run*config.width>MAX_CELLS) return fail(0,"budget");
+        if (run<offset+3 || (long)run*config.width>capacity) return fail(0,"budget");
         var lines=new ArrayList<Line>();
         for (int bit=0;bit<config.width;bit++) {
             int group=bit%2;
@@ -605,7 +616,7 @@ public final class BusPlanner {
             var turn=group==0?3+bit/2*pitch:run-3-bit/2*pitch;
             int shift=to.distManhattan(from.relative(forward,run));
             var across=Objects.requireNonNull(group==0?right.getOpposite():right);
-            if (shift>MAX_CELLS || !Objects.equals(from.relative(forward,run).relative(across,shift),to)
+            if (shift>capacity || !Objects.equals(from.relative(forward,run).relative(across,shift),to)
                     || group==upper && config.finish(bit).material==Material.GLASS) return fail(bit,"path");
             var path=new ArrayList<BlockPos>();
             for (int i=0;i<=run;i++) {
@@ -615,7 +626,7 @@ public final class BusPlanner {
                 if (i==turn) for (int j=1;j<=shift;j++) path.add(p.relative(across,j));
                 if (i>turn) path.add(p.relative(across,shift));
             }
-            if ((cells+=path.size())>MAX_CELLS) return fail(bit,"budget");
+            if ((cells+=path.size())>capacity) return fail(bit,"budget");
             for (int i=0;i<path.size();i++) {
                 var cell=path.get(i);
                 if (space.cost(cell,bit)<0) return fail(bit,"path");
@@ -687,7 +698,7 @@ public final class BusPlanner {
         for (var line:lines) {
             var path=line.path;
             int bit=line.bit;
-            if ((cells+=path.size())>MAX_CELLS) return fail(bit,"budget");
+            if ((cells+=path.size())>capacity) return fail(bit,"budget");
             if (!line.copy) input=space.inputPower(line);
             if (input<1) return fail(bit,"input");
             int start=0, reach=input;
@@ -761,7 +772,7 @@ public final class BusPlanner {
         int run=delta.getX()*forward.getStepX()+delta.getZ()*forward.getStepZ();
         int shift=delta.getX()*right.getStepX()+delta.getZ()*right.getStepZ();
         int span=(config.width-1)*config.pitch;
-        if (run<0 || shift!=0 && run<span+4 || (long)run+Math.abs(shift)+path.size()+cells>MAX_CELLS) return false;
+        if (run<0 || shift!=0 && run<span+4 || (long)run+Math.abs(shift)+path.size()+cells>capacity) return false;
         int row=shift>0 ? config.width-1-bit : bit;
         int turn=shift==0 ? -1 : Math.clamp((run-span)/2+turnOffset,2,run-span-2)+row*config.pitch;
         var side=shift>0?right:right.getOpposite();
@@ -815,7 +826,7 @@ public final class BusPlanner {
         int dx=end.getX()-start.getX(),dz=end.getZ()-start.getZ();
         int run=Math.abs(dx)+Math.abs(dz),rise=end.getY()-start.getY();
         int height=Math.abs(rise);
-        if ((dx==0 || dz==0) && run>=2 && run<MAX_CELLS && (height==0 || config.stairs && !flat)) {
+        if ((dx==0 || dz==0) && run>=2 && run<capacity && (height==0 || config.stairs && !flat)) {
             var forward=right(start,end).getCounterClockWise();
             // Espacer le début des volées sur une extraction verticale compactée.
             int lead=height==0?0:2+2*config.copy.slot(bit);
@@ -913,7 +924,7 @@ public final class BusPlanner {
     // Deux colonnes alternées. Les paliers opposés ramènent la sortie sur l'axe.
     private List<BlockPos> ladder(BlockPos start,BlockPos end,int bit,@NonNull Direction forward) {
         int height=end.getY()-start.getY();
-        if (height<2 || height>MAX_CELLS-cells || start.getX()!=end.getX()
+        if (height<2 || height>capacity-cells || start.getX()!=end.getX()
                 || start.getZ()!=end.getZ()) return List.of();
         var path=new ArrayList<BlockPos>();
         path.add(start);
@@ -964,7 +975,7 @@ public final class BusPlanner {
     // alternent de côté pour ramener le dernier tour sur l'axe des repères.
     private List<BlockPos> spiral(BlockPos start,BlockPos end,int bit,Direction side) {
         int height=Math.abs(end.getY()-start.getY());
-        if (height<3 || height>MAX_CELLS-cells) return List.of();
+        if (height<3 || height>capacity-cells) return List.of();
         int rise=Integer.signum(end.getY()-start.getY());
         // Deux volées de quatre à douze marches peuvent partager un seul palier.
         boolean bridge=rise<0 && config.mode==Mode.COMPACT && height>12 && height<=24 && height%4==0;
@@ -1120,7 +1131,7 @@ public final class BusPlanner {
                 && ports.containsKey(start) && ports.containsKey(end);
         if (direct && end.getY()-start.getY()>run && (start.getX()==end.getX() || start.getZ()==end.getZ())) {
             var forward=run==0?towerForward():right(start,end).getCounterClockWise();
-            if (run>0 && run<MAX_CELLS-cells) {
+            if (run>0 && run<capacity-cells) {
                 var foot=end.atY(start.getY());
                 var climb=ladder(foot,end,bit,forward);
                 if (!climb.isEmpty()) {

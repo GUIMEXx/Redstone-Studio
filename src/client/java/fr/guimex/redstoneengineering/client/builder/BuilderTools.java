@@ -403,6 +403,7 @@ public final class BuilderTools {
         p.text(job.route());
         p.live(BuilderTools::progress);
         long id=job.id();
+        if (job.active() && !job.message().isEmpty()) p.text(job.message());
         if (!job.active()) {
             if (!job.message().isEmpty()) p.text(job.message());
             p.button(tr("Fermer le bilan","Close summary"),()->command(id,Action.CLOSE));
@@ -728,8 +729,8 @@ public final class BuilderTools {
         var request = new Request(player.getUUID(), level.dimension(), a, b == null ? a : b, tool,
                 output, delay, subtract, dye, width, tr("fr", "en").equals("fr"), pattern, second,
                 tool == Tool.WORD ? bits : "", new BuilderServer.Options(lane, priority, via, tool==Tool.ROUTE || config!=null ? avoid : null,config,config==null?java.util.Set.of():blocked,
-                        config==null || config.width()==1 || config.audit()?BuilderServer.Pins.EMPTY:busSettings.pins(),
-                        config!=null && !config.audit() && second==null && via==null && busSettings.progressive(),
+                        config==null || config.width()==1 || config.audit()?BuilderServer.Pins.EMPTY:via==null?busSettings.outputPins(a,b,config):busSettings.pins(),
+                        config!=null && !config.audit() && second==null && busSettings.progressive(),
                         confirm && pending!=null?pending.options().edit():config!=null && !config.audit() && second==null?editing:0));
         boolean allowContacts=confirm && (acknowledged || approved.containsAll(contacts)) && !contacts.isEmpty();
         long key = confirm ? token : 0;

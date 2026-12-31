@@ -29,7 +29,12 @@ final class BusJournal {
         }
     }
 
-    record Entry(int format,String scope,Route route,int writes,int speed) {}
+    record Entry(int format,String scope,Route route,int writes,int speed,List<BlockPos> obstacles,long signature) {
+        Entry(int format,String scope,Route route,int writes,int speed) { this(format,scope,route,writes,speed,List.of(),0); }
+    }
+    private List<BlockPos> obstacles=List.of();
+    private long signature;
+    void geometry(List<BlockPos> avoided,long shape) { obstacles=List.copyOf(avoided); signature=shape; }
     private final String scope;
     private final Path file;
 
@@ -80,7 +85,7 @@ final class BusJournal {
 
     boolean save(Request r,int writes,int speed) {
         try {
-            var text=encode(new Entry(1,scope,new Route(r),writes,speed));
+            var text=encode(new Entry(1,scope,new Route(r),writes,speed,obstacles,signature));
             if (text.getBytes(StandardCharsets.UTF_8).length>65536) return false;
             atomic(file,text);
             return true;
