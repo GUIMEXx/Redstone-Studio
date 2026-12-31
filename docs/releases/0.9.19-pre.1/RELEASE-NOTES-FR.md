@@ -1,5 +1,9 @@
 # Redstone Studio 0.9.19-pre.1 · Routage des bus en 3D
 
+**Passage à la licence MIT.** Le JAR joint à cette pré-release remplace le JAR initial de la 0.9.19-pre.1. La version et le fonctionnement restent inchangés. Les 433 classes compilées sont identiques. Seuls la licence, les mentions et l’identifiant de licence Fabric changent. Vérifie ton téléchargement avec le nouveau fichier `SHA256SUMS.txt`.
+
+Pour obtenir les sources MIT correspondantes, télécharge **redstone-studio-0.9.19-pre.1-MIT-sources.zip** parmi les fichiers joints. Le tag d’origine est inchangé. Les archives « Source code » générées automatiquement par GitHub conservent la révision initiale et son ancienne licence.
+
 **Pré-release expérimentale pour Minecraft Java 26.3.** Sauvegarde ton monde et teste cette version sur une copie en créatif solo. Le multijoueur et la migration depuis les anciennes versions restent à valider.
 
 ## Premier essai

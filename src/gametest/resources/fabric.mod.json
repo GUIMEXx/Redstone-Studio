@@ -3,6 +3,7 @@
   "id": "redstoneengineering-gametest",
   "version": "1.0.0",
   "name": "Redstone Studio Game Tests",
+  "license": "MIT",
   "environment": "*",
   "entrypoints": {
     "redstoneengineering:tools": ["fr.guimex.redstoneengineering.gametest.ExampleTools"],

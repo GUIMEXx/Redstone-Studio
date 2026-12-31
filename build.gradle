@@ -98,9 +98,13 @@ tasks.register('verifyDistribution') {
             }
             def metadata = new JsonSlurper().parse(readEntry('fabric.mod.json'), 'UTF-8')
             require(metadata.version == expectedVersion && metadata.id == 'redstoneengineering', 'Identité Fabric incohérente')
-            require(metadata.license == 'LicenseRef-Redstone-Studio-ARR-1.0' && metadata.authors.contains('GUIMEX'), 'Licence ou attribution incorrecte')
+            require(metadata.license == 'MIT' && metadata.authors.contains('GUIMEX'), 'Licence ou attribution incorrecte')
             require(new String(readEntry('NOTICE.txt'), 'UTF-8').contains("SPDX-License-Identifier: ${metadata.license}"), 'Identifiant de licence incohérent dans NOTICE.txt')
-            require(new String(readEntry('LICENSE'), 'UTF-8').contains('All Rights Reserved'), 'Conditions de distribution absentes')
+            def licenseText = new String(readEntry('LICENSE'), 'UTF-8').replaceAll(/\s+/, ' ').trim()
+            require(licenseText.startsWith('MIT License Copyright (c) 2026 GUIMEX ') &&
+                    licenseText.contains('Permission is hereby granted, free of charge') &&
+                    licenseText.contains('The above copyright notice and this permission notice shall be included') &&
+                    licenseText.endsWith('OTHER DEALINGS IN THE SOFTWARE.'), 'Texte MIT incomplet ou attribution incorrecte')
             require(Arrays.equals(readEntry('LICENSE'), licenseFile.bytes), 'Licence différente du dépôt')
             require(Arrays.equals(readEntry('NOTICE.txt'), noticeFile.bytes), 'Mentions différentes du dépôt')
             require(readEntry(metadata.icon).length > 0, 'Icône manquante')

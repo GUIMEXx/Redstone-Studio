@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "redstoneengineering",
   "version": "0.9.19-pre.1",
-  "license": "LicenseRef-Redstone-Studio-ARR-1.0",
+  "license": "MIT",
   "icon": "assets/redstoneengineering/textures/item/multicle.png",
   "name": "Redstone Studio",
   "description": "Construis des circuits, suis le signal sur chaque fil et programme ta mémoire redstone. Essaie un processeur simulé sans toucher au monde. Produit Minecraft non officiel, sans approbation ni affiliation de Mojang ou Microsoft.\nBuild circuits, track signals on wires and program redstone memory. Try a simulated processor without changing your world. Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.",
