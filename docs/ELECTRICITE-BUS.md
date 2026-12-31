@@ -8,6 +8,8 @@ Dans **F7 → Bâtir → Routage et bus → Bus → Paramètres avancés**, cliq
 
 La puissance prévue est donnée pour une entrée active. Pour plusieurs lignes, la plage va de la plus faible à la plus forte. Le serveur lit la puissance de la poudre en A si elle est active. Si A reste à poser, il prend en compte la perte depuis la poudre active directement en amont dans l’axe du départ. Pour une entrée éteinte, il recherche un répéteur ou une source en amont et déduit les pertes jusqu’à A. Si la source reste inconnue, le détail indique que la valeur 15 est une hypothèse. Refaire le calcul avec la source active en cas de doute.
 
+**Puissance requise en entrée (max.)** indique le plus grand des seuils nécessaires aux différents bits. Si un fil existant est éteint et que la source est inconnue, le routeur peut avancer le premier répéteur sur un trajet plat sans dérivation. Il conserve le délai, la portée jusqu’au relais suivant et le niveau demandé en sortie. Cette précaution ne garantit pas que la source fournira la puissance nécessaire.
+
 Le réglage **Sortie min.** constitue un plancher. Sur un raccord à de la poudre existante, le routeur recherche la prochaine diode dans le sens du signal sur les sorties B et C. Avec cinq poudres après B avant un répéteur, il faut au moins 6 en B pour que la cinquième poudre reçoive 1. Avec quinze poudres après B, même une sortie à 15 ne suffit plus. Il faut alors rapprocher le point de raccordement ou intervenir manuellement sur le circuit existant.
 
 L’analyse se limite à 48 positions de poudre et 16 pas par port et par direction. Un embranchement, une source analogique, un secteur déchargé ou la fin de la zone examinée peuvent laisser une incertitude. Les maxima de puissance requise et les minima de puissance disponible affichés pour un bus peuvent concerner des bits différents. La validation les compare ligne par ligne. Le nombre de relais de raccordement décrit les relais de portée aux extrémités du plan proposé. Ils sont déjà compris dans le total.
@@ -19,5 +21,7 @@ Chaque liaison de poudre à poudre perd un niveau, même sur une marche. Le prem
 ## Contacts
 
 La continuité d’une poudre ou d’une diode orientée dans l’axe extérieur du port est distinguée d’un contact latéral. Les raccords explicitement sélectionnés restent vérifiés. Examiner les voisins indiqués dans l’aperçu, notamment les diodes latérales capables de verrouiller un relais et les blocs conducteurs alimentés. Un contact signalé nécessite l’accord explicite déjà prévu par l’outil. Le confirmer peut relier des circuits.
+
+Sur deux étages espacés de deux blocs, une poudre directement sous le support de la sortie ne touche pas le dernier répéteur du bit supérieur. Le routeur vérifie les deux ports et le support avant d’écarter ce signalement. Une liaison latérale peut toujours nécessiter une confirmation.
 
 Le contrôle est local. Il ne simule ni toutes les mises à jour de blocs ni les futurs changements d’état d’un circuit externe. Le minimum porte sur les plans admissibles trouvés dans le budget de recherche. Un refus ne prouve pas l’impossibilité de tous les autres tracés.

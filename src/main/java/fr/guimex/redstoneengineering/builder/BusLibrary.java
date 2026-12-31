@@ -33,6 +33,10 @@ public final class BusLibrary {
     private static Saved pack(Request r,Map<BlockPos,BlockState> states) {
         var groups=new LinkedHashMap<BlockState,List<Long>>();
         states.forEach((p,state)->groups.computeIfAbsent(state,_ -> new ArrayList<>()).add(p.asLong()));
+        return grouped(r,groups);
+    }
+
+    private static Saved grouped(Request r,Map<BlockState,List<Long>> groups) {
         var list=new ArrayList<Group>();
         groups.forEach((state,positions)->list.add(new Group(Block.getId(state),state.toString(),positions)));
         var o=r.options();
@@ -61,6 +65,32 @@ public final class BusLibrary {
             if (!material) throw new IllegalArgumentException();
         }
         return result;
+    }
+
+    // Same ownership and last-write rules as creation(), with a resumable grouping pass.
+    static final class Creation {
+        private Map<BlockPos,BlockState> states;
+        private Iterator<Map.Entry<BlockPos,BlockState>> pending;
+        private final Map<BlockState,List<Long>> groups=new LinkedHashMap<>();
+        Creation(Request r) {
+            if (r.second()==null && !r.options().bus().split() && r.options().pins().equals(Pins.EMPTY))
+                states=new LinkedHashMap<>();
+        }
+        void add(Edit e) {
+            if (states==null) return;
+            if (e.before().is(Blocks.AIR)) states.put(e.pos(),e.after());
+            else states=null;
+        }
+        Delta finish(Request r,Slices slice) {
+            if (states==null) return null;
+            if (pending==null) pending=states.entrySet().iterator();
+            while (pending.hasNext()) {
+                slice.checkpoint(slice.bit());
+                var entry=pending.next();
+                groups.computeIfAbsent(entry.getValue(),_->new ArrayList<>()).add(entry.getKey().asLong());
+            }
+            return new Delta(null,grouped(r,groups));
+        }
     }
 
     static Delta creation(Request r,List<Edit> edits) {

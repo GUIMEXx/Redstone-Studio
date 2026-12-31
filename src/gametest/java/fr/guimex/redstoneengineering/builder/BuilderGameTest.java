@@ -28,6 +28,31 @@ public final class BuilderGameTest {
     }
 
     @GameTest
+    public void slicedCreationKeepsTheSameRecord(GameTestHelper test) {
+        var config=new BusPlanner.Config(1,32,BusPlanner.Layout.RIGHT,BusPlanner.Layout.RIGHT,2,2,
+                BusPlanner.Mode.AUTO,true,true,true,new BusPlanner.Finish(BusPlanner.Material.WOOL,DyeColor.BLUE),
+                java.util.Map.of(),null,null,false);
+        var r=new Request(Objects.requireNonNull(UUID.randomUUID()),test.getLevel().dimension(),A,A.east(64),
+                Tool.BUS,Direction.EAST,1,false,DyeColor.BLUE,1,true,null,null,"",new BuilderServer.Options(0,0,null,null,config));
+        var edits=new ArrayList<BuilderServer.Edit>();
+        var air=Objects.requireNonNull(Blocks.AIR.defaultBlockState());
+        var wire=Objects.requireNonNull(Blocks.REDSTONE_WIRE.defaultBlockState());
+        var stone=Objects.requireNonNull(Blocks.STONE.defaultBlockState());
+        for(int i=0;i<65;i++) edits.add(new BuilderServer.Edit(Objects.requireNonNull(A.east(i)),air,wire,stone,false));
+        edits.add(new BuilderServer.Edit(A,air,stone,stone,false));
+        var creation=new BusLibrary.Creation(r);
+        edits.forEach(creation::add);
+        var slices=new BusPlanner.Slices(3);
+        BusLibrary.Delta result=null;
+        while (result==null && slices.steps()<100) result=slices.advance(()->creation.finish(r,slices));
+        test.assertTrue(slices.steps()>1 && result!=null && result.equals(BusLibrary.creation(r,edits)),"Grouped state mismatch");
+        var existing=new BusLibrary.Creation(r);
+        existing.add(new BuilderServer.Edit(A,stone,wire,stone,false));
+        test.assertTrue(existing.finish(r,slices)==null,"Existing support cannot become owned");
+        test.succeed();
+    }
+
+    @GameTest
     public void darkDustBetweenRepeaters(GameTestHelper test) {
         for(int x=-2;x<=2;x++) {
             var p=A.east(x);

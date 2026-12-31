@@ -40,7 +40,10 @@ public final class ContinuityJourney implements FabricClientGameTest {
         }
     }
     private static Request request(MinecraftServer s,Row row,int width,Layout axis) {
-        var cfg=new Config(width,32,axis,axis,axis==Layout.UP?3:2,2,Mode.SHORT,true,false,true,
+        return request(s,row,width,axis,axis==Layout.UP?3:2);
+    }
+    private static Request request(MinecraftServer s,Row row,int width,Layout axis,int pitch) {
+        var cfg=new Config(width,32,axis,axis,pitch,2,Mode.SHORT,true,false,true,
                 new Finish(Material.WOOL,DyeColor.BLUE),Map.of(),null,null,false);
         return new Request(s.getPlayerList().getPlayers().getFirst().getUUID(),s.overworld().dimension(),
                 row.a,row.b,Tool.BUS,row.dir,1,false,DyeColor.BLUE,width,true,null,null,"",new Options(0,0,null,null,cfg));
@@ -237,21 +240,25 @@ public final class ContinuityJourney implements FabricClientGameTest {
         final Layout axis;
         final int[] output,front;
         int delay,previous,mask;
-        Bank(int width,int y) {
+        final int pitch;
+        Bank(int width,int y) { this(width,y,width==4?3:2); }
+        Bank(int width,int y,int pitch) {
+            this.pitch=pitch;
             this.width=width;
-            axis=width==4?Layout.UP:Layout.SOUTH;
+            axis=width<=4?Layout.UP:Layout.SOUTH;
             front=new int[width];
             output=new int[width];
             for(int i=0;i<width;i++) {
-                var a=new BlockPos(-4,y+(axis==Layout.UP?i*3:0),axis==Layout.UP?0:i*2-31);
+                var a=new BlockPos(-4,y+(axis==Layout.UP?i*pitch:0),axis==Layout.UP?0:i*2-31);
                 rows.add(new Row(a,a.east(8),Direction.EAST,LENGTHS[i%7],LENGTHS[(i+3)%7]));
             }
         }
         void build(MinecraftServer s) {
-            var r=request(s,rows.getFirst(),width,axis);
+            var r=request(s,rows.getFirst(),width,axis,pitch);
             long start=System.nanoTime();
             var preview=BuilderServer.run(s,r,0);
             long previewUs=(System.nanoTime()-start)/1000;
+            System.out.println("L CONTACT "+preview.contacts());
             if (preview.token()==0 || !preview.contacts().isEmpty()) throw new AssertionError(preview.report()+preview.contacts());
             var stats=Objects.requireNonNull(preview.stats());
             delay=4+2*stats.high();
@@ -292,6 +299,14 @@ public final class ContinuityJourney implements FabricClientGameTest {
                 boolean on=(mask&(1<<i))!=0;
                 int predicted=on?output[i]-row.down:0;
                 int actual=power(world,row.receiver().west());
+                int atB=power(world,row.b);
+                boolean locked=false;
+                for(int x=-row.up-1;x<=9+row.down;x++) {
+                    var state=world.getBlockState(row.a.east(x));
+                    if (state.is(Blocks.REPEATER) && state.getValue(RepeaterBlock.LOCKED)) locked=true;
+                }
+                System.out.println("L DATA "+width+" "+pitch+" "+mask+" "+i+" "+power(world,row.a)+" "+atB+" "+output[i]+" "+locked);
+                if (locked || atB!=(on?output[i]:0) || power(world,row.a)!=(on?15-row.up:0)) throw new AssertionError("power or lock "+i);
                 System.out.println("K BIT "+width+" "+mask+" "+i+" "+predicted+" "+actual+" "+row.read(world)+" "+front[i]+" "+delay);
                 if (row.read(world)!=on || actual!=predicted || front[i]<0 ||
                         ((previous^mask)&(1<<i))!=0 && front[i]!=delay)
@@ -300,13 +315,40 @@ public final class ContinuityJourney implements FabricClientGameTest {
         }
     }
 
+    private static void compact(ClientGameTestContext game,TestServerContext server) {
+        var bank=new Bank(4,226,2);
+        server.runOnServer(s->bank.rows.forEach(row->row.setup(s.overworld())));
+        game.waitTicks(5);
+        server.runCommand("setblock 6 232 11 glass");
+        server.runCommand("tp @a 6 233 11 151 19");
+        game.getInput().pressKey(com.mojang.blaze3d.platform.InputConstants.KEY_F1);
+        game.waitTicks(14);
+        game.takeScreenshot("L-ports");
+        server.runOnServer(bank::build);
+        int[] start={0};
+        for(int value:new int[]{0,15,5,10,1,2,4,8,14,13,11,7,0}) {
+            server.runOnServer(s->{
+                bank.drive(s,value);
+                start[0]=s.getTickCount();
+                meter=current->{if(current==s) bank.sample(s.overworld(),s.getTickCount()-start[0]);};
+            });
+            server.waitFor(s->s.getTickCount()-start[0]>=12,60);
+            server.runOnServer(s->{meter=null;bank.verify(s.overworld());});
+            if (value==5) game.takeScreenshot("L-active");
+        }
+        game.getInput().pressKey(com.mojang.blaze3d.platform.InputConstants.KEY_F1);
+        server.runCommand("tp @a 0 221 0");
+        server.runCommand("gamemode creative @a");
+        game.waitTicks(10);
+    }
+
     private static void banks(ClientGameTestContext game,TestServerContext server) {
         var banks=new ArrayList<Bank>();
         int y=226;
-        for(int width:new int[]{4,8,14,16,24,32}) {
-            var bank=new Bank(width,y);
+        for(int width:new int[]{2,4,8,14,16,24,32}) {
+            var bank=width==2?new Bank(2,202,4):new Bank(width,width==4?210:y);
             banks.add(bank);
-            y+=12;
+            if (width!=2) y+=12;
             server.runOnServer(s->bank.rows.forEach(row->row.setup(s.overworld())));
             game.waitTicks(4);
             server.runOnServer(bank::build);
@@ -320,6 +362,9 @@ public final class ContinuityJourney implements FabricClientGameTest {
         int[] start={0};
         var masks=new ArrayList<>(List.of(0,-1,0x55555555,0xaaaaaaaa,0));
         for(int i=0;i<32;i++) masks.add(1<<i);
+        var random=new Random(71012);
+        for(int i=0;i<8;i++) masks.add(random.nextInt());
+        for(int i=0;i<32;i++) masks.add(~(1<<i));
         masks.add(0);
         for(int value:masks) {
             server.runOnServer(s->{
@@ -345,6 +390,27 @@ public final class ContinuityJourney implements FabricClientGameTest {
         server.waitFor(s->s.getTickCount()-start[0]>=16,60);
         meter=null;
         System.out.println("K PULSE 4 GT OK");
+        for (int length:new int[]{1,2,6}) {
+            server.runOnServer(s->{
+                start[0]=s.getTickCount();
+                banks.forEach(b->b.drive(s,-1));
+                meter=current->{
+                    if (current!=s) return;
+                    int t=s.getTickCount()-start[0];
+                    if (t==length) banks.forEach(b->b.drive(s,0));
+                    int active=0;
+                    for (var b:banks) for(var row:b.rows) {
+                        boolean on=row.read(s.overworld());
+                        if (on) active++;
+                        if (length==6 && on!=(t>=b.delay && t<b.delay+length)) throw new AssertionError("long pulse "+t);
+                        if (t>=18 && on) throw new AssertionError("stuck receiver");
+                    }
+                    System.out.println("L PULSE "+length+" "+t+" "+active);
+                };
+            });
+            server.waitFor(s->s.getTickCount()-start[0]>=19,60);
+            meter=null;
+        }
     }
 
     private static void sideTap(ClientGameTestContext game,TestServerContext server) {
@@ -439,6 +505,134 @@ public final class ContinuityJourney implements FabricClientGameTest {
         }
     }
 
+    private static void weakFeed(ClientGameTestContext game,TestServerContext server) {
+        var a=new BlockPos(-8,72,0);
+        var row=new Row(a,a.east(18),Direction.EAST,9,3);
+        server.runOnServer(s->{
+            var world=s.overworld();
+            row.setup(world);
+            world.setBlockAndUpdate(a.west(10),Blocks.AIR.defaultBlockState());
+            var r=request(s,row,1,Layout.SOUTH);
+            var p=BuilderServer.run(s,r,0);
+            System.out.println("L WEAK "+p.report());
+            if (p.token()==0 || !p.report().contains("sans garantie") ||
+                    p.ghosts().stream().noneMatch(g->g.pos().equals(a.east(6)) && g.output()==Direction.EAST))
+                throw new AssertionError(p.report());
+            var reply=BuilderServer.run(s,r,p.token());
+            if (!reply.report().contains("appliqué")) throw new AssertionError(reply.report());
+        });
+        for(boolean on:new boolean[]{true,false}) {
+            server.runOnServer(s->s.overworld().setBlockAndUpdate(a.west(10),
+                    (on?Blocks.REDSTONE_BLOCK:Blocks.AIR).defaultBlockState()));
+            game.waitTicks(10);
+            server.runOnServer(s->{
+                var world=s.overworld();
+                System.out.println("L WEAK "+power(world,a)+" "+power(world,row.b)+" "+power(world,row.receiver().west()));
+                if (power(world,a)!=(on?6:0) || power(world,row.b)!=(on?4:0) || row.read(world)!=on)
+                    throw new AssertionError("conditional feed");
+            });
+        }
+    }
+
+    private static void detour(ClientGameTestContext game,TestServerContext server) {
+        var a=new BlockPos(-15,82,0);
+        var row=new Row(a,a.east(30),Direction.EAST,0,0);
+        server.runOnServer(s->{
+            for(int z=-4;z<=4;z++) s.overworld().setBlockAndUpdate(a.east(15).south(z),Blocks.STONE.defaultBlockState());
+        });
+        for(int pass=0;pass<3;pass++) {
+            var slices=new Slices();
+            BuilderServer.Result[] reply={null};
+            for(int i=0;i<200 && reply[0]==null;i++) {
+                server.runOnServer(s->reply[0]=slices.advance(()->BuilderServer.run(s,request(s,row,1,Layout.SOUTH),0)));
+                game.waitTicks(1);
+            }
+            System.out.println("L DETOUR "+slices.steps()+" "+slices.expanded());
+            if (reply[0]==null || reply[0].token()==0) throw new AssertionError("detour");
+        }
+    }
+
+    private static void mixed(ClientGameTestContext game,TestServerContext server,boolean toStack) {
+        var a=new BlockPos(-20,toStack?98:120,0);
+        var b=a.east(40).above(toStack?0:4);
+        var start=toStack?Layout.SOUTH:Layout.UP;
+        var end=toStack?Layout.UP:Layout.SOUTH;
+        var cfg=new Config(2,32,start,end,3,2,Mode.AUTO,true,true,true,
+                new Finish(Material.WOOL,DyeColor.BLUE),Map.of(),null,null,false);
+        var rows=List.of(new Row(a,b,Direction.EAST,0,2),
+                new Row(toStack?a.south(3):a.above(3),toStack?b.above(3):b.south(3),Direction.EAST,0,2));
+        server.runOnServer(s->rows.forEach(row->row.setup(s.overworld())));
+        game.waitTicks(6);
+        int[] delay={0};
+        server.runOnServer(s->{
+            var r=new Request(s.getPlayerList().getPlayers().getFirst().getUUID(),s.overworld().dimension(),
+                    a,b,Tool.BUS,Direction.EAST,1,false,DyeColor.BLUE,2,true,null,null,"",new Options(0,0,null,null,cfg));
+            var p=BuilderServer.run(s,r,0);
+            System.out.println("L MIX "+start+" "+p.report()+p.contacts());
+            if (p.token()==0 || !p.contacts().isEmpty()) throw new AssertionError(p.report());
+            delay[0]=4+2*Objects.requireNonNull(p.stats()).high();
+            var reply=BuilderServer.run(s,r,p.token());
+            if (ProgressiveBus.status()==null && !reply.report().contains("appliqué")) throw new AssertionError(reply.report());
+        });
+        if (ProgressiveBus.status()!=null) {
+            game.waitFor(_->!ProgressiveBus.status().active(),300);
+            var state=Objects.requireNonNull(ProgressiveBus.status());
+            if (state.phase()!=ProgressiveBus.Phase.DONE) throw new AssertionError(state);
+            server.runOnServer(s->ProgressiveBus.control(s,state.id(),ProgressiveBus.Action.CLOSE));
+        }
+        for(int mask:new int[]{1,2,3,0}) {
+            int[] time={0};
+            server.runOnServer(s->{
+                int prev=0;
+                for(int bit=0;bit<2;bit++) {
+                    if (rows.get(bit).read(s.overworld())) prev|=1<<bit;
+                    rows.get(bit).set(s.overworld(),(mask&(1<<bit))!=0);
+                }
+                int previous=prev;
+                time[0]=s.getTickCount();
+                meter=current->{
+                    if (current!=s) return;
+                    int tick=s.getTickCount()-time[0];
+                    for(int bit=0;bit<2;bit++) {
+                        boolean wanted=((tick<delay[0]?previous:mask)&(1<<bit))!=0;
+                        if (rows.get(bit).read(s.overworld())!=wanted) throw new AssertionError("mixed "+mask+" "+bit+" "+tick);
+                    }
+                };
+            });
+            server.waitFor(s->s.getTickCount()-time[0]>=delay[0]+5,100);
+            server.runOnServer(s->{
+                meter=null;
+                for (int bit=0;bit<2;bit++) {
+                    var row=rows.get(bit);
+                    int out=power(s.overworld(),row.b);
+                    int last=power(s.overworld(),row.receiver().west());
+                    System.out.println("L MIXBIT "+start+" "+mask+" "+bit+" "+out+" "+last+" "+delay[0]);
+                    if (last!=Math.max(0,out-2) || row.read(s.overworld())!=((mask&(1<<bit))!=0))
+                        throw new AssertionError("mixed output");
+                }
+            });
+        }
+    }
+
+    public static final class Mixed implements FabricClientGameTest {
+        @Override public void runTest(@NonNull ClientGameTestContext game) {
+            int rights=Permissions.selected();
+            try(var world=game.worldBuilder().adjustSettings(v->v.setGameMode(WorldCreationUiState.SelectedGameMode.CREATIVE)).create()) {
+                var server=world.getServer();
+                world.getConnection().waitForChunksRender();
+                game.waitFor(_->Workbench.labAccess(),80);
+                if (!Permissions.allowed(Permissions.Right.BULK)) Permissions.toggle(Permissions.Right.BULK);
+                server.runCommand("setblock 0 145 0 glass");
+                server.runCommand("tp @a 0 146 0");
+                game.waitTicks(25);
+                detour(game,server);
+                weakFeed(game,server);
+                mixed(game,server,true);
+                mixed(game,server,false);
+            } finally { meter=null; if (Permissions.selected()!=rights) Permissions.privateWorld(rights); }
+        }
+    }
+
     @Override public void runTest(@NonNull ClientGameTestContext game) {
         int rights=Permissions.selected();
         try(var world=game.worldBuilder().adjustSettings(v->v.setGameMode(WorldCreationUiState.SelectedGameMode.CREATIVE)).create()) {
@@ -452,6 +646,7 @@ public final class ContinuityJourney implements FabricClientGameTest {
             server.runCommand("weather clear");
             game.waitTicks(30);
             if (!baseline) {
+                compact(game,server);
                 server.runCommand("tp @a -33 146 -575");
                 game.waitTicks(35);
                 stackedTaps(game,server);

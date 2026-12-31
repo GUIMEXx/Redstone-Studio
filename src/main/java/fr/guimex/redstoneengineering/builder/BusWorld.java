@@ -535,11 +535,27 @@ final class BusWorld implements BusPlanner.Space {
                 && state.getValue(DiodeBlock.FACING)==(input?outside:outside.getOpposite());
     }
 
+    // The lower dust was found while checking the support, not the repeater.
+    // Only the last straight relay feeding its own existing stacked port qualifies.
+    private boolean separateFloor(BusPlanner.Line line,int i,BlockPos neighbor) {
+        if (config.pitch()!=2 || config.end()!=BusPlanner.Layout.UP && config.end()!=BusPlanner.Layout.DOWN
+                || i!=line.path().size()-2 || !line.delays().containsKey(i)) return false;
+        var end=Objects.requireNonNull(line.path().getLast());
+        if (!neighbor.equals(end.below(2)) || !terminal(end,line.bit())
+                || Math.abs(ends.getOrDefault(neighbor,-2)-line.bit())!=1) return false;
+        var level=player.level();
+        var support=end.below();
+        var state=level.getBlockState(support);
+        return level.getBlockState(end).is(Blocks.REDSTONE_WIRE)
+                && level.getBlockState(neighbor).is(Blocks.REDSTONE_WIRE)
+                && state.isRedstoneConductor(level,support) && !state.isSignalSource() && !state.hasBlockEntity();
+    }
+
     @Override public int risks(BusPlanner.Line line,int i) {
         var neighbors=risks.get(new Cell(line.bit(),line.path().get(i)));
         if (neighbors==null) return 0;
         int count=0;
-        for (var n:neighbors) if (!intended(line,i,Objects.requireNonNull(n))) count++;
+        for (var n:neighbors) if (!intended(line,i,Objects.requireNonNull(n)) && !separateFloor(line,i,n)) count++;
         return count;
     }
 
@@ -750,7 +766,7 @@ final class BusWorld implements BusPlanner.Space {
         final Map<BlockPos,Edit> signals=new LinkedHashMap<>();
         final Map<BlockPos,BlockState> guard=new HashMap<>();
         int low=Integer.MAX_VALUE,high,repeaters,glassSteps,min=15,max,weakest=15;
-        int input,lane,index,checked;
+        int input,lane,index,checked,removed,replaced;
         int required=1,needed;
         final Map<BlockPos,Integer> external=new HashMap<>();
         boolean isolated(PortTrace trace,int bit) {
@@ -843,7 +859,7 @@ final class BusWorld implements BusPlanner.Space {
                     if (terminal(p,line.bit()))
                         connections.add(p);
                     for (var n:risks.getOrDefault(new Cell(line.bit(),p),Set.of())) {
-                        if (intended(line,i,Objects.requireNonNull(n))) continue;
+                        if (intended(line,i,Objects.requireNonNull(n)) || separateFloor(line,i,n)) continue;
                         // Une poudre deux niveaux plus bas ne rejoint pas la nouvelle poudre.
                         if (n.getY()==p.getY()-2 && level.getBlockState(n).is(Blocks.REDSTONE_WIRE)
                                 && !line.delays().containsKey(i)) continue;
@@ -921,18 +937,24 @@ final class BusWorld implements BusPlanner.Space {
                 }
             }
             if (edits.isEmpty()) return fail(tr("Liaison déjà en place.","Already connected."));
-            for (var c:contacts) guard.putIfAbsent(c.neighbor(),level.getBlockState(c.neighbor()));
-            for (var end:ends.keySet()) guard.putIfAbsent(end,level.getBlockState(Objects.requireNonNull(end)));
-            for(var e:edits) guard.remove(e.pos());
-            long replaced=edits.stream().filter(e->!e.before().isAir()).count();
+            if (removed==0) {
+                for (var c:contacts) guard.putIfAbsent(c.neighbor(),level.getBlockState(c.neighbor()));
+                for (var end:ends.keySet()) guard.putIfAbsent(end,level.getBlockState(Objects.requireNonNull(end)));
+            }
+            for (;removed<edits.size();removed++) {
+                if (slice!=null && removed%32==0) slice.checkpoint(lane-1);
+                var edit=edits.get(removed);
+                guard.remove(edit.pos());
+                if (!edit.before().isAir()) replaced++;
+            }
             String report=variants+(replaced>0?replaced+tr(" remplacements · "," replacements · "):"")+config.width()+" bits · "+signals.size()+tr(" cases · "," cells · ")+repeaters
                     +tr(" relais · "," repeaters · ")+low+(low==high?"":"–"+high)+" RT"
                     +tr(" estimés · sortie prévue "," estimated · predicted output ")+min+(min==max?"":"–"+max)
-                    +tr(" · entrée min. "," · min input ")+weakest+". ";
-            if (connected) {
+                    +(assumed?"":tr(" · entrée min. "," · min input ")+weakest)+". ";
+            if (connected || assumed) {
                 if (measured) report+=tr("Entrée active mesurée. ","Active input measured. ");
-                if (inferred) report+=tr("Entrée éteinte estimée depuis la source. ","Off input estimated from source. ");
-                report+=tr("Entrée requise jusqu’à ","Required input up to ")+needed
+                if (inferred) report+=tr("Entrée calculée si la source s’allume. ","Input calculated if the source turns on. ");
+                report+=tr("Puissance requise en entrée (max.) ","Required input (max.) ")+needed
                         +tr(" · sortie min. réglée "," · output setting ")+config.minOutput()
                         +tr(" · circuit suivant ≥ "," · next circuit ≥ ")+required
                         +tr(" · relais de raccordement "," · connection repeaters ")+counted.size()+". ";
@@ -989,6 +1011,11 @@ final class BusWorld implements BusPlanner.Space {
 
     @Override public int inputPower(BusPlanner.Line line) {
         return trace(line,true).input();
+    }
+
+    @Override public boolean unknownSource(BusPlanner.Line line) {
+        var port=trace(line,true);
+        return port.connected && port.assumed();
     }
 
     @Override public int downstream(BusPlanner.Line line) {

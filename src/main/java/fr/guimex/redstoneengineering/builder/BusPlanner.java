@@ -157,6 +157,7 @@ public final class BusPlanner {
         boolean clear(BlockPos pos);
         default int inputPower(BlockPos pos) { return 15; }
         default int inputPower(Line line) { return inputPower(line.path.getFirst()); }
+        default boolean unknownSource(Line line) { return false; }
         default int downstream(Line line) { return 1; }
         default boolean relayAllowed(BlockPos pos) { return true; }
         default boolean glass(BlockPos pos) { return false; }
@@ -191,6 +192,21 @@ public final class BusPlanner {
                 else if (!delays.containsKey(i-1)) power--;
             }
             return power;
+        }
+
+        // Move only an existing relay. Preserve the delay, downstream range and forks.
+        void earlierInput(int minimum,Space space) {
+            if (fork>=0 || copy || delays.isEmpty() || !space.unknownSource(this)) return;
+            for (var p:path) if (p.getY()!=path.getFirst().getY()) return;
+            int first=Collections.min(delays.keySet());
+            int next=path.size()-1+minimum;
+            for (int i:delays.keySet()) if (i>first) next=Math.min(next,i);
+            for (int i=Math.max(1,next-16);i<first;i++) {
+                if (straight(i) && space.relayAllowed(path.get(i)) && space.risks(this,i)==0) {
+                    delays.put(i,delays.remove(first));
+                    return;
+                }
+            }
         }
 
         boolean ensureOutput(int input,int minimum,Space space) {
@@ -1298,6 +1314,8 @@ public final class BusPlanner {
             if (load>15) return fail(bit,"downstream");
             if (!line.ensureOutput(input,Math.max(minimumOutput,load),space))
                 return fail(bit,load>minimumOutput?"downstreamRelay":"power");
+            if (config.branch==null && !woven)
+                line.earlierInput(Math.max(minimumOutput,load),space);
             state.input=input;
             if (line.copy) state.c=Math.max(state.c,line.ticks());
             else state.b=Math.max(state.b,line.ticks());

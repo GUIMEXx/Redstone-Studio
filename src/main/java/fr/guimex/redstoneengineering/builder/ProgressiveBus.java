@@ -267,6 +267,8 @@ public final class ProgressiveBus {
     private final Map<BlockPos,BlockState> placed=new HashMap<>();
     private Map<BlockPos,BlockState> guard=new HashMap<>();
     private final List<Edit> batch=new ArrayList<>();
+    private boolean sectionPending;
+    private final List<Edit> reverseBatch=new ArrayList<>();
     private BusPlanner.Line pattern;
     private Phase phase=Phase.PLAN;
     private boolean paused,memoryOnly;
@@ -325,6 +327,17 @@ public final class ProgressiveBus {
         long start=System.nanoTime();
         boolean plan=phase==Phase.PLAN;
         int before=writes;
+        // A section boundary can coincide with a full tick of writes. Snapshot
+        // the undo states before resuming placement, on a fresh server budget.
+        if (sectionPending) {
+            if (prepareReverse(start)) {
+                remember();
+                completed++;
+                if (checked==cells) { phase=Phase.VERIFY; checked=0; }
+            }
+            measure(start,false,before);
+            return;
+        }
         if (search!=null && shape==null) {
             var result=search.poll();
             if (result==null) { measure(start,plan,before); return; }
@@ -379,9 +392,7 @@ public final class ProgressiveBus {
             }
             checked++;
             if (phase==Phase.BUILD && (checked==cells || checked%span==0)) {
-                remember();
-                completed++;
-                if (checked==cells) { phase=Phase.VERIFY; checked=0; }
+                sectionPending=true;
                 break;
             }
             if (checked==(restoring?saved/2:cells)) {
@@ -520,15 +531,24 @@ public final class ProgressiveBus {
         return true;
     }
 
+    private boolean prepareReverse(long start) {
+        while (reverseBatch.size()<batch.size()) {
+            var e=batch.get(reverseBatch.size());
+            guard.remove(e.pos());
+            reverseBatch.add(new Edit(e.pos(),Objects.requireNonNull(placed.get(e.pos())),e.before(),
+                    Objects.requireNonNull(placed.getOrDefault(e.pos().below(),e.support())),false));
+            if (start!=0 && reverseBatch.size()%64==0 && System.nanoTime()-start>=SLICE_NS/2) return false;
+        }
+        return true;
+    }
+
     private void remember() {
         if (batch.isEmpty()) return;
-        var reverse=new ArrayList<Edit>(batch.size());
-        for(var e:batch) {
-            guard.remove(e.pos());
-            reverse.add(new Edit(e.pos(),Objects.requireNonNull(placed.get(e.pos())),e.before(),
-                    Objects.requireNonNull(placed.getOrDefault(e.pos().below(),e.support())),false));
-        }
-        if (!BuilderServer.rememberSection(batch,reverse,guard)) memoryOnly=true;
+        // A stop must publish the complete prefix before control returns to the player.
+        prepareReverse(0);
+        if (!BuilderServer.rememberSection(batch,reverseBatch,guard)) memoryOnly=true;
+        reverseBatch.clear();
+        sectionPending=false;
         batch.clear();
         guard=new HashMap<>();
     }

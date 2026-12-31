@@ -16,6 +16,22 @@ final class BusPowerTest {
         public int cost(BlockPos p,int bit) { return 1; }
     };
 
+    @Test void unknownFeedMovesOnlyTheNecessaryRelay() {
+        var space=new Space() {
+            public boolean clear(BlockPos p) { return true; }
+            public int cost(BlockPos p,int bit) { return 1; }
+            public boolean unknownSource(Line line) { return true; }
+            public int downstream(Line line) { return 4; }
+        };
+        var route=new BusPlanner(config,space,false).plan(a,a.east(18),null);
+        assertTrue(route.valid());
+        var line=route.lines().getFirst();
+        assertEquals(1,line.ticks());
+        assertEquals(java.util.Set.of(6),line.delays().keySet());
+        assertEquals(4,line.outputPower(6));
+        assertEquals(0,line.outputPower(5));
+    }
+
     @Test void existingDustBothSides() {
         for(int up=0;up<=15;up++) for(int down=0;down<=15;down++) {
             int power=15-up,required=1+down;

@@ -360,20 +360,21 @@ public final class BuilderServer {
 
     static final class BusPreview {
         final BusWorld.Result result;
-        final Change change;
+        final BusLibrary.Creation creation;
+        Change prepared;
         final List<@NonNull Ghost> ghosts=new ArrayList<>();
         final Map<String,Integer> counts=new LinkedHashMap<>();
         final java.util.Iterator<Map.Entry<BlockPos,BlockState>> guard;
         int index;
         BusPreview(Request request,BusWorld.Result result) {
             this.result=result;
-            change=new Change(result.edits(),true,Right.BULK,result.guard(),result.contacts(),BusLibrary.creation(request,result.edits()));
-            guard=change.guard.entrySet().iterator();
+            creation=new BusLibrary.Creation(request);
+            guard=result.guard().entrySet().iterator();
         }
 
         Result advance(MinecraftServer server,ServerPlayer player,Request r,BusPlanner.Slices slice) {
             slice.preparing();
-            var edits=change.edits;
+            var edits=result.edits();
             while (index<edits.size()) {
                 slice.checkpoint(slice.bit());
                 int end=Math.min(index+16,edits.size());
@@ -382,11 +383,13 @@ public final class BuilderServer {
                 if (!problem.isEmpty()) return fail(problem);
                 for (;index<end;index++) {
                     var e=edits.get(index);
+                    creation.add(e);
                     if (e.before==e.after) continue;
                     ghosts.add(ghost(e,BusWorld.tint(e.before,e.after)));
                     counts.merge(describe(e.before,r)+" → "+describe(e.after,r),1,(left,right)->left+right);
                 }
             }
+            if (prepared==null) prepared=new Change(edits,true,Right.BULK,result.guard(),result.contacts(),creation.finish(r,slice));
             while (guard.hasNext()) {
                 slice.checkpoint(slice.bit());
                 var entry=guard.next();
@@ -395,6 +398,7 @@ public final class BuilderServer {
                 if (state==null) return fail(r.tr("Secteur déchargé · ","Unloaded area · ")+pos.toShortString());
                 if (state!=entry.getValue()) return fail(r.tr("Voisin modifié · ","Neighbor changed · ")+pos.toShortString());
             }
+            var change=prepared;
             var note=new StringBuilder(result.report()).append(ghosts.size()).append(r.tr(" changements · "," changes · "))
                     .append(edits.getFirst().pos.toShortString()).append(" → ").append(edits.getLast().pos.toShortString());
             counts.forEach((name,n)->note.append(" · ").append(n).append(" × ").append(name));
