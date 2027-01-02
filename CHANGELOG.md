@@ -1,4 +1,14 @@
-# Redstone Studio
+# CPULab
+
+## 0.9.19-pre.2
+
+### Français
+
+Redstone Studio devient CPULab. Le nouveau nom apparaît dans F7, le guide, les traductions et le nom du JAR. Fabric affiche le nouveau logo. Le fonctionnement, les réglages et l’identifiant du mod restent inchangés. Retire l’ancien JAR avant la mise à jour.
+
+### English
+
+Redstone Studio is now CPULab. The F7 menu, guide, translations and JAR filename use the new name. Fabric metadata includes the new logo. Mod behavior, settings and the mod ID remain unchanged. Remove the old JAR before upgrading.
 
 ## 0.9.19-pre.1
 

@@ -1,4 +1,4 @@
-"""Vérifie les sorties du build et écrit le résumé de Redstone Studio CI."""
+"""Vérifie les sorties du build et écrit le résumé de CPULab CI."""
 
 import argparse
 from collections import Counter
@@ -14,7 +14,7 @@ from zlib import error as ZlibError
 
 MANIFEST = Path("src/main/resources/fabric.mod.json")
 MOD_ID = "redstoneengineering"
-ARCHIVE_NAME = "redstone-studio"
+ARCHIVE_NAME = "CPULab"
 ENTRYPOINTS = {
     "main": "fr.guimex.redstoneengineering.RedstoneEngineering",
     "client": "fr.guimex.redstoneengineering.client.RedstoneEngineeringClient",
@@ -161,7 +161,7 @@ def main():
         if not isinstance(version, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.+_-]*", version):
             raise ValueError("version incompatible avec le nom du JAR")
     except (OSError, KeyError, TypeError, ValueError) as error:
-        problems.append(f"Version de Redstone Studio indisponible : {error}")
+        problems.append(f"Version de CPULab indisponible : {error}")
         version = None
 
     junit = read_reports("JUnit", sorted(JUNIT_XML.glob("TEST-*.xml")), problems)
@@ -179,9 +179,9 @@ def main():
     gradle_version = observed_gradle_version(args.gradle_version_file)
 
     summary = "\n".join([
-        "## Redstone Studio CI",
+        "## CPULab CI",
         "",
-        f"- Redstone Studio — {version or 'indisponible'}",
+        f"- CPULab — {version or 'indisponible'}",
         f"- Java (Temurin) — {args.java_version or 'indisponible'}",
         f"- Gradle — {gradle_version or 'indisponible'}",
         f"- Commande `clean build` — {build_status}",

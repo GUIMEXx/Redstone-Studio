@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "redstoneengineering-gametest",
   "version": "1.0.0",
-  "name": "Redstone Studio Game Tests",
+  "name": "CPULab Game Tests",
   "license": "MIT",
   "environment": "*",
   "entrypoints": {

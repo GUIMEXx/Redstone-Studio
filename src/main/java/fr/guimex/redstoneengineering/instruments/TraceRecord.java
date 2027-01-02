@@ -86,7 +86,7 @@ public record TraceRecord(Instant saved, List<String> names, List<Frame> frames,
 
     /** Les niveaux, les noms et l'ordre du bus sont ceux de l'enregistrement. */
     public String markdown() {
-        return "# Redstone Studio · " + saved + "\n\nGT · ns · MSB/LSB · 0…F (0…15) · ?\n\n"
+        return "# CPULab · " + saved + "\n\nGT · ns · MSB/LSB · 0…F (0…15) · ?\n\n"
                 + "```text\n" + encode().replace('`', '\'') + "\n```\n";
     }
 }

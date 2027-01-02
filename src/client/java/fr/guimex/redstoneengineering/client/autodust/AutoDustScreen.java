@@ -950,7 +950,7 @@ public final class AutoDustScreen extends Screen implements Navigation.Page {
             preferences.saveFailed = false;
             return true;
         } catch (IOException | SecurityException error) {
-            LOGGER.warn("[Redstone Studio] Sauvegarde du filtre AutoDust refusée ({})",
+            LOGGER.warn("[CPULab] Sauvegarde du filtre AutoDust refusée ({})",
                     error.getClass().getSimpleName());
             preferences.cancelActivation();
             preferences.saveFailed = true;

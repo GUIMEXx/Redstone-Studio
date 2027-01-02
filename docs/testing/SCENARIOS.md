@@ -1,4 +1,4 @@
-# Redstone Studio 0.9.19-pre.1 · Player checklist / Carnet de tests
+# CPULab 0.9.19-pre.2 · Player checklist / Carnet de tests
 
 [Instructions / Consignes](TEST-PLAN.md) · [CSV](SCENARIOS.csv) · [Offline tracker / Suivi hors ligne](Player-Tests.html)
 
@@ -8,11 +8,11 @@ Use disposable copies only. Unverified expectations, not test results. / Utilise
 
 Priority / Priorité
 
-**EN** · Install one 0.9.19-pre.1 JAR and compatible Fabric API in a fresh Minecraft Java 26.3 Fabric profile with Java 25. Open a private creative flat world. Press F7 then Esc.
+**EN** · Install one 0.9.19-pre.2 JAR and compatible Fabric API in a fresh Minecraft Java 26.3 Fabric profile with Java 25. Open a private creative flat world. Press F7 then Esc.
 
 **Expected** · Workshop opens once, play resumes, Multikey appears in the creative Redstone tab. No crash.
 
-**FR** · Dans un profil neuf Minecraft Java 26.3 avec Java 25 et Fabric, installe Fabric API compatible et une seule copie du JAR 0.9.19-pre.1. Ouvre un monde plat créatif privé. Appuie sur F7 puis Échap.
+**FR** · Dans un profil neuf Minecraft Java 26.3 avec Java 25 et Fabric, installe Fabric API compatible et une seule copie du JAR 0.9.19-pre.2. Ouvre un monde plat créatif privé. Appuie sur F7 puis Échap.
 
 **Attendu** · L’atelier s’ouvre une seule fois, le jeu reprend, la Multiclé est dans l’onglet Redstone du créatif. Aucun plantage.
 
@@ -192,7 +192,7 @@ Solo / Solo
 
 **Expected** · One opening per press. Normal play resumes.
 
-**FR** · Dans Options → Contrôles, cherche Redstone Studio. Note la touche de l’atelier, remplace-la par une touche libre. Appuie deux fois séparément en refermant chaque fois avec Échap. Rétablis F7.
+**FR** · Dans Options → Contrôles, cherche CPULab. Note la touche de l’atelier, remplace-la par une touche libre. Appuie deux fois séparément en refermant chaque fois avec Échap. Rétablis F7.
 
 **Attendu** · Une seule ouverture par appui. Le jeu reprend normalement à la fermeture.
 
@@ -820,7 +820,7 @@ Solo / Solo
 
 **Attendu** · Une sonde sur CLK ne pose aucun bloc. Sa désactivation arrête l’acquisition et libère son abonnement. Face visible, la sonde indique 15. Une fois la source masquée, la mesure devient indisponible, jamais 0.
 
-**[Issue #12](https://github.com/GUIMEXx/Redstone-Studio/issues/12) · 2026-12-30 · 0.9.17 beta · 8dc0e26 + local fix · 3 min 52 s**
+**[Issue #12](https://github.com/GUIMEXx/CPULab/issues/12) · 2026-12-30 · 0.9.17 beta · 8dc0e26 + local fix · 3 min 52 s**
 
 [RecessedProbeJourney](../../src/gametest/java/fr/guimex/redstoneengineering/client/instruments/RecessedProbeJourney.java) · Minecraft Java 26.3 · Fabric Loader 0.20.1 · Fabric API 0.170.0+26.3 · Java 25 · Windows.
 

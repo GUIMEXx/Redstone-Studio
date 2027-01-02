@@ -19,7 +19,7 @@ final class QuickMenu extends Screen {
     private static final List<Page> DEFAULTS = List.of(Page.HOME, Page.BUILD, Page.INSPECT,
             Page.DUST, Page.SCOPE, Page.QUICK);
 
-    QuickMenu() { super(Component.literal("Redstone Studio")); }
+    QuickMenu() { super(Component.literal("CPULab")); }
 
     private static Page entry(int slot) {
         try {

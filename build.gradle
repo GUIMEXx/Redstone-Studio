@@ -78,7 +78,7 @@ tasks.named('test', Test) {
 def releaseJar = tasks.named('jar', Jar).flatMap { it.archiveFile }
 tasks.register('verifyDistribution') {
     group = 'verification'
-    description = 'Vérifie le JAR, la licence, les points d’entrée et les ressources de Redstone Studio.'
+    description = 'Vérifie le JAR, la licence, les points d’entrée et les ressources de CPULab.'
     dependsOn tasks.named('jar')
     inputs.file(releaseJar)
     def expectedVersion = project.version.toString()
@@ -107,7 +107,9 @@ tasks.register('verifyDistribution') {
                     licenseText.endsWith('OTHER DEALINGS IN THE SOFTWARE.'), 'Texte MIT incomplet ou attribution incorrecte')
             require(Arrays.equals(readEntry('LICENSE'), licenseFile.bytes), 'Licence différente du dépôt')
             require(Arrays.equals(readEntry('NOTICE.txt'), noticeFile.bytes), 'Mentions différentes du dépôt')
+            require(metadata.name == 'CPULab' && metadata.icon == 'assets/redstoneengineering/icon.png', 'Nom ou icône CPULab incorrects')
             require(readEntry(metadata.icon).length > 0, 'Icône manquante')
+            require(readEntry('assets/redstoneengineering/textures/item/multicle.png').length > 0, 'Texture de la Multiclé manquante')
             ['minecraft','java','fabricloader','fabric-api'].each { id ->
                 require(metadata.depends[id], "Dépendance absente : $id")
             }

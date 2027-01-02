@@ -25,4 +25,4 @@ Les impulsions courtes peuvent s’allonger. Vérifie manuellement les circuits 
 
 L’adressage ROM reste en qualification. Certains tests graphiques de ROUTE-08 ont échoué et restent à classer. Les essais ciblés du routage ne permettent pas de conclure à la réussite de toute la suite graphique.
 
-Pour [signaler un problème](https://github.com/GUIMEXx/Redstone-Studio/issues), joins les détails du trajet, le résultat attendu et le résultat observé après avoir retiré les informations privées.
+Pour [signaler un problème](https://github.com/GUIMEXx/CPULab/issues), joins les détails du trajet, le résultat attendu et le résultat observé après avoir retiré les informations privées.

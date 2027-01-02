@@ -25,4 +25,4 @@ Short pulses can stretch. Complex analogue circuits and ambiguous inputs need ma
 
 ROM addressing is still being qualified. Some graphical tests from ROUTE-08 failed and still need classification. Targeted routing checks do not establish that the full graphical suite passes.
 
-If a route fails, please include the copied route details, expected behaviour and actual result in a [bug report](https://github.com/GUIMEXx/Redstone-Studio/issues). Remove private information first.
+If a route fails, please include the copied route details, expected behaviour and actual result in a [bug report](https://github.com/GUIMEXx/CPULab/issues). Remove private information first.

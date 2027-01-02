@@ -1713,7 +1713,7 @@ public final class BusPlanner {
         public long previewNanos() { return previewTime; }
         public long peakNanos() { return peak; }
         public int overruns() { return overruns; }
-        void preparing() { if (previewAt==0) previewAt=System.nanoTime(); }
+        void preparing() { if (previewAt==0) previewAt=clock.getAsLong(); }
         void checkpoint(int lane) {
             checkActive();
             if (operations++>0 && (remaining<=0 || timeUp())) pauseLine(lane);
@@ -1725,7 +1725,7 @@ public final class BusPlanner {
         private final List<VerticalCursor> verticals=new ArrayList<>();
         private int verticalIndex;
         private long deadline;
-        boolean timeUp() { return System.nanoTime()>=deadline; }
+        boolean timeUp() { return clock.getAsLong()>=deadline; }
         private VerticalCursor vertical(VerticalKey key) {
             if (verticalIndex<verticals.size() && !verticals.get(verticalIndex).key.equals(key))
                 verticals.subList(verticalIndex,verticals.size()).clear();
@@ -1734,9 +1734,14 @@ public final class BusPlanner {
         }
         private int index,remaining,bit,expanded;
         private final java.util.function.BooleanSupplier valid;
+        private final java.util.function.LongSupplier clock;
         private volatile boolean cancelled;
         public Slices() { this(()->true); }
-        public Slices(java.util.function.BooleanSupplier valid) { this.valid=Objects.requireNonNull(valid); }
+        public Slices(java.util.function.BooleanSupplier valid) { this(valid,System::nanoTime); }
+        Slices(java.util.function.BooleanSupplier valid,java.util.function.LongSupplier clock) {
+            this.valid=Objects.requireNonNull(valid);
+            this.clock=Objects.requireNonNull(clock);
+        }
         private void checkActive() {
             if (cancelled || !valid.getAsBoolean()) {
                 cancelled=true;
@@ -1764,7 +1769,7 @@ public final class BusPlanner {
         public <T> @org.jspecify.annotations.Nullable T advance(java.util.function.Supplier<T> action) {
             index=0;
             verticalIndex=0;
-            long start=System.nanoTime();
+            long start=clock.getAsLong();
             // Garder une marge pour le retour au serveur après le dernier contrôle.
             deadline=start+2_650_000L;
             previewAt=preview==null?0:start;
@@ -1781,7 +1786,7 @@ public final class BusPlanner {
             catch (Yield pause) { return null; }
             finally {
                 ACTIVE.remove();
-                long end=System.nanoTime();
+                long end=clock.getAsLong();
                 long split=previewAt==0?end:previewAt;
                 searchTime+=split-start;
                 previewTime+=end-split;

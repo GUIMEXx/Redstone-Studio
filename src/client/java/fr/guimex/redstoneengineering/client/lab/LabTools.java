@@ -260,7 +260,7 @@ public final class LabTools {
 
     private static void export(Panel p,Bench.Report r) {
         try {
-            var file=book().export("# Redstone Studio · LAB\n\n```text\n"+r.export()+"\n```\n");
+            var file=book().export("# CPULab · LAB\n\n```text\n"+r.export()+"\n```\n");
             p.message(file.getFileName().toString());
         } catch (java.io.IOException | RuntimeException e) {
             p.message(tr("Export refusé · vérifie le dossier de sauvegarde","Export failed. Check the folder."));

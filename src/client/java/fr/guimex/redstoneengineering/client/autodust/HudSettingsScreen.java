@@ -197,7 +197,7 @@ final class HudSettingsScreen extends Screen implements fr.guimex.redstoneengine
             store.saveHud(draft);
             onClose();
         } catch (IOException | SecurityException error) {
-            LOGGER.warn("[Redstone Studio] Sauvegarde du HUD AutoDust refusée ({})",
+            LOGGER.warn("[CPULab] Sauvegarde du HUD AutoDust refusée ({})",
                     error.getClass().getSimpleName());
             status = label("save_error");
         }

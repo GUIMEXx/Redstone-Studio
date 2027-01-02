@@ -41,10 +41,15 @@ final class BusBudgetTest {
     }
 
     @Test void keepCompleteVariantWhenLaterSearchesExhaustTheBudget() {
-        var slices=new Slices();
+        var clock=new java.util.concurrent.atomic.AtomicLong(1);
+        var slices=new Slices(()->true,clock::get);
         Plan result=null;
-        for (int step=0;step<140 && result==null;step++) {
+        // Une expiration après la première opération, puis uniquement des tranches
+        // de travail. Les pauses de la JVM ne consomment pas le budget simulé.
+        int maxSteps=1+Math.ceilDiv(156000,1200);
+        for (int step=0;step<maxSteps && result==null;step++) {
             result=slices.advance(()->{
+                if (slices.steps()==1) clock.addAndGet(2_650_000L);
                 var first=new BusPlanner(config,ring(-1),false).plan(a,b,null);
                 for (int i=0;i<3;i++) {
                     var other=new BusPlanner(config,ring(2),i%2==0).plan(a,b,null);
@@ -52,6 +57,11 @@ final class BusBudgetTest {
                 }
                 return first;
             });
+            assertEquals(Math.min(156000,1+step*1200),slices.expanded());
+            if (step==0) {
+                assertNull(result);
+                assertEquals(2_650_000L,slices.searchNanos());
+            }
         }
         assertNotNull(result);
         assertTrue(result.valid());

@@ -37,7 +37,8 @@ final class ModMetadataTest {
     void declaresRedstoneEngineeringForBothEnvironments() {
         assertEquals(new JsonPrimitive(1), metadata.get("schemaVersion"), "Schéma du manifeste Fabric");
         assertEquals(new JsonPrimitive("redstoneengineering"), metadata.get("id"), "Identifiant public du mod");
-        assertEquals(new JsonPrimitive("Redstone Studio"), metadata.get("name"), "Nom affiché du mod");
+        assertEquals(new JsonPrimitive("CPULab"), metadata.get("name"), "Nom affiché du mod");
+        assertEquals(new JsonPrimitive("assets/redstoneengineering/icon.png"), metadata.get("icon"));
         assertEquals(new JsonPrimitive("*"), metadata.get("environment"), "Chargement côté client et serveur");
     }
 
@@ -46,7 +47,7 @@ final class ModMetadataTest {
     void declaresLoadableEntrypoint(String key, String className, Class<?> initializer)
             throws ReflectiveOperationException {
         var entrypoints = metadata.getAsJsonObject("entrypoints");
-        assertNotNull(entrypoints, "La section entrypoints est obligatoire pour Redstone Studio");
+        assertNotNull(entrypoints, "La section entrypoints est obligatoire pour CPULab");
         var declarations = entrypoints.getAsJsonArray(key);
         assertNotNull(declarations, "Point d’entrée manquant : " + key);
         assertTrue(declarations.contains(new JsonPrimitive(className)), "Classe attendue : " + className);

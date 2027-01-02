@@ -335,7 +335,7 @@ public final class Workbench {
     private static boolean command(Panel p, String term) {
         switch (term.matches("cpu [0-9]+") ? "ldi" : term) {
             case "livre","guide","manuel","book","manual","handbook" -> {
-                p.primary(tr("Guide de Redstone Studio","Redstone Studio Guide"),()->FieldGuide.open(p,0));
+                p.primary(tr("Guide de CPULab","CPULab Guide"),()->FieldGuide.open(p,0));
                 return true;
             }
             case "rom physique", "physical rom", "bits par mot", "bits per word",
