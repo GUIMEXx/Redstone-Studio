@@ -16,6 +16,6 @@ public final class RedstoneEngineering implements ModInitializer {
         fr.guimex.redstoneengineering.workbench.BoardProtocol.register();
         fr.guimex.redstoneengineering.builder.BuilderServer.register();
         fr.guimex.redstoneengineering.builder.RomWriter.register();
-        LOGGER.info("[Redstone Studio] Initialisation commune");
+        LOGGER.info("[CPULab] Initialisation commune");
     }
 }

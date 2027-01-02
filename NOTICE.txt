@@ -1,4 +1,4 @@
-Redstone Studio
+CPULab
 Copyright (c) 2026 GUIMEX
 SPDX-License-Identifier: MIT
 

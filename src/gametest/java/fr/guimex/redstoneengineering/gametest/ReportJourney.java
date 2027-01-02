@@ -111,7 +111,7 @@ final class ReportJourney {
         var rows=Files.readAllLines(path);
         String image="RE-CPU-1|"+Cpu.ISA+"|"+Cpu.ISA+"|"+source;
         int count=trace.contains("omitted=0") ? 15 : 128;
-        if (rows.size()!=10+count || !rows.get(0).equals("# Redstone Studio · CPU")
+        if (rows.size()!=10+count || !rows.get(0).equals("# CPULab · CPU")
                 || !rows.get(2).equals("```text") || !rows.get(3).equals("RE-CPU-TEST-1 · virtual")
                 || !rows.get(4).equals(image) || !rows.get(5).equals(summary)
                 || !rows.get(6).equals("ROM=loaded reset=zero breakpoint=off instructionLimit=1024 tickUnit=microstep checkpoint=final")

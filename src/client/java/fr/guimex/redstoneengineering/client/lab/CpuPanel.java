@@ -104,7 +104,7 @@ final class CpuPanel {
     private static void exportReport(Panel p,CpuScenario.Report result) {
         try {
             var book=new Notebook(FabricLoader.getInstance().getConfigDir().resolve("re-lab.json"));
-            var file=book.export("# Redstone Studio · CPU\n\n```text\n"+result.export()+"\n```\n");
+            var file=book.export("# CPULab · CPU\n\n```text\n"+result.export()+"\n```\n");
             p.message("config/"+file.getParent().getFileName()+"/"+file.getFileName());
         } catch (IOException | RuntimeException error) {
             p.message(tr("Export impossible. Vérifie le dossier et l’espace disponible.",

@@ -57,7 +57,7 @@ public final class FieldGuide extends Screen implements Navigation.Page {
     }
 
     private FieldGuide(@Nullable Screen parent,int chapter) {
-        super(Component.literal(tr("Guide de Redstone Studio","Redstone Studio Guide")));
+        super(Component.literal(tr("Guide de CPULab","CPULab Guide")));
         this.parent=parent;
         selected=chapter;
     }
@@ -246,7 +246,7 @@ public final class FieldGuide extends Screen implements Navigation.Page {
         g.fill(spine,y+5,x+w-4,y+h-4,PAPER);
         g.fill(spine,y+5,spine+3,y+h-4,0xFFC99259);
         g.fill(spine+3,y+5,spine+5,y+h-4,0xFFEACDA5);
-        draw(g,"Redstone Studio",x+9,y+12,Industrial.COPPER,split-14);
+        draw(g,"CPULab",x+9,y+12,Industrial.COPPER,split-14);
         if(index.isEmpty()) draw(g,tr("Aucun résultat","No results"),x+9,y+52,Industrial.DIM,split-12);
         var range=index.isEmpty()?"0":(first+1)+" - "+Math.min(first+slots,index.size());
         draw(g,range,x+(split-font.width(range))/2,bottom+5,Industrial.TEXT,split-58);

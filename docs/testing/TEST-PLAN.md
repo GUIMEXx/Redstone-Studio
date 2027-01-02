@@ -1,6 +1,6 @@
-# Redstone Studio 0.9.19-pre.1 · Test plan / Plan de test
+# CPULab 0.9.19-pre.2 · Test plan / Plan de test
 
-[127 scenarios / scénarios](SCENARIOS.md) · [CSV](SCENARIOS.csv) · [Offline tracker / Carnet hors ligne](Player-Tests.html) · [Report / Rapport](REPORT-TEMPLATE.md) · [#4](https://github.com/GUIMEXx/Redstone-Studio/issues/4)
+[127 scenarios / scénarios](SCENARIOS.md) · [CSV](SCENARIOS.csv) · [Offline tracker / Carnet hors ligne](Player-Tests.html) · [Report / Rapport](REPORT-TEMPLATE.md) · [#4](https://github.com/GUIMEXx/CPULab/issues/4)
 
 ## English
 
@@ -18,7 +18,7 @@
 4. Télécharge le HTML brut et ouvre-le localement. Les saisies sont conservées au changement de langue. Exporte le CSV avant de fermer. Aucun enregistrement automatique ni envoi. Tu peux aussi remplir une copie du CSV. Les touches indiquées sont celles par défaut.
 5. Note observations et preuves pour la même version. Un succès automatisé seul ne valide pas une fiche joueur. Publie un rapport anonymisé dans le ticket nº 4 et relie les bugs individuels. Ne partage ni identifiants, ni chemins privés, ni sauvegardes personnelles.
 
-## [#6](https://github.com/GUIMEXx/Redstone-Studio/issues/6) · ROM miroir / Mirrored ROM · 512
+## [#6](https://github.com/GUIMEXx/CPULab/issues/6) · ROM miroir / Mirrored ROM · 512
 
 2026-12-30 · 0.9.17 beta · 8dc0e26 + local changes · Windows · Java 25 · Minecraft 26.3 · Fabric Loader 0.20.1 · Fabric API 0.170.0+26.3 · 3 min 50 s
 
@@ -39,7 +39,7 @@
 
 RomWriter.advance → stationFor → RomStation.open → RomDetector.visibleCell. Without selectors the grid cannot be recognized, so execution stops before RomStation.require. With selectors, the normal owner, tick, grid and position checks apply. Only the mirrored portion of the client test was run via an isolated local entrypoint.
 
-## [#13](https://github.com/GUIMEXx/Redstone-Studio/issues/13) · Reprise après interruption / Interrupted edits
+## [#13](https://github.com/GUIMEXx/CPULab/issues/13) · Reprise après interruption / Interrupted edits
 
 2026-12-30 · 0.9.18 · `feca50f44d85169f631377e45b65133917ef4296` + [test](../../src/gametest/java/fr/guimex/redstoneengineering/builder/RestartRecoveryJourney.java) · Minecraft 26.3 · Java 25.0.5 · Fabric Loader 0.20.1 · Fabric API 0.170.0+26.3. [Extraits horodatés / Timestamped evidence](recovery-13.txt).
 

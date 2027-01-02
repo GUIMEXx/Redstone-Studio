@@ -19,11 +19,11 @@ public final class RedstoneEngineeringClient implements ClientModInitializer {
         LoadStatus primary = loaded.primaryStatus();
         LoadStatus backup = loaded.backupStatus();
         if (primary != LoadStatus.LOADED && (primary != LoadStatus.MISSING || backup != LoadStatus.MISSING)) {
-            LOGGER.warn("[Redstone Studio] Lecture de config/{} · principal={} · secours={}",
+            LOGGER.warn("[CPULab] Lecture de config/{} · principal={} · secours={}",
                     CONFIG_FILE, primary, backup == null ? "non consulté" : backup);
         }
         ClientShortcuts.register(configuration);
         fr.guimex.redstoneengineering.client.lab.RomGuide.register();
-        LOGGER.info("[Redstone Studio] Initialisation client");
+        LOGGER.info("[CPULab] Initialisation client");
     }
 }
